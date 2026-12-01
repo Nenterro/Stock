@@ -6,7 +6,7 @@ import { encryptPayload, decryptPayload, isUnlocked } from '../utils/crypto';
 // on. DuckDNS only answers while the primary line (with port forwarding) is up.
 export const PB_URLS = [
   'https://budget-api.huzaifa.page',
-  'https://huz-budget.duckdns.org:8888',
+  'https://huz-budget.duckdns.org',
   'https://huz-budget.duckdns.org'
 ];
 

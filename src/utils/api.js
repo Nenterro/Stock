@@ -3,9 +3,8 @@ export const getBackendUrls = () => {
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
   const candidateUrls = [
     'https://stock-api.huzaifa.page',
-    'https://huz-stock.duckdns.org:8888',
+    'https://huz-stock.duckdns.org',
     `http://${currentHost}:3005`,
-    `http://${currentHost}:8888`,
     'http://localhost:3005'
   ];
   return [...new Set(candidateUrls.filter(Boolean))];
