@@ -13,8 +13,8 @@ Investment records.
   `status.md`, `forward-test.md`, and `policy.md` guidance. The user lets
   Claude change policy where it should raise gains: log every policy change
   in `decisions.md` in its format, with reasons and evidence.
-- Ask the next research run to look at names: add lines to
-  `automation/requests.md` (`SYMBOL: why`).
+- Ask for a review of a stock: `edit_review_queue` with source `event` and
+  the reason.
 - Save insights.
 
 ## What you only propose
@@ -31,13 +31,21 @@ how to test it, and the risk. The user approves in a session.
    earnings adjustments and flags), `get_geo_brief` (dated today or
    yesterday?). The logs in the added directories (automation, news,
    statements) for the last 7 days: errors, usage-limit waits, empty runs.
-2. **Automation outputs.** Did the weekly model runs, research (4 names a
-   night, Tuesday to Saturday), the thesis challenges, alerts, watch, the
-   monthly Pakistan signals and monthly bookkeeping run and produce sensible
-   output (`list_insights`)? Every task writes a dated log; a task that
-   should have run and has no log is a finding (cron itself failing). Did research produce theses, and are any stuck in
-   `needs-review`?
-3. **Models.** `get_signal_quality`: which signals have predicted returns
+2. **Automation outputs.** Did the weekly skim and model runs, the stock
+   reviews (Tuesday to Saturday), the second reads, alerts, watch, the monthly
+   Pakistan signals and monthly bookkeeping run and produce sensible output
+   (`list_insights`)? Failed and missing runs raise an alert by themselves
+   (`health.mjs`); check that one was raised for each gap you find. Every task
+   writes a dated log; a task that should have run and has no log is a finding.
+3. **The shortlist** (`get_shortlist`). Is it filling (40 places)? Reviews
+   overdue, second reads waiting more than a week, names stuck in the queue?
+   Does one sector, country or kind of bet crowd it? Read two reviews in full:
+   are the figures dated and right, does the range follow from the methods, is
+   the case against a real one? Plan entries past their date.
+4. **Models.** The optimiser and the 0-100 score no longer choose anything;
+   they are controls. The monthly forward test compares the shortlist (equal
+   parts), the old score's top 40, plain funds and the market: after a year,
+   say whether the shortlist is ahead of the old score and of the funds. `get_signal_quality`: which signals have predicted returns
    in which markets (rank IC with its t-stat; quintile spread), whether the
    implied return's calibration slope differs from the value weight in use
    (0.4 prior), and whether it predicts better on stable than on volatile or
@@ -48,13 +56,13 @@ how to test it, and the risk. The user approves in a session.
    or peak earnings; market expected returns against their history
    (`get_expected_returns`); holdings with Shariah ratios near a limit;
    candidates whose tickers may be misresolved.
-4. **Process.** Forward-test rows filled; ledger entries due and scored;
+5. **Process.** Forward-test rows filled; ledger entries due and scored;
    thesis review dates passed; `decisions.md` entries past their "Review on"
    date without an Outcome; contributions in `contributions.md` against
    `get_transactions`; `status.md` next steps that are stale or done.
-5. **The world.** Severity 4-5 risks (`get_risk_register`) the theses or the
+6. **The world.** Severity 4-5 risks (`get_risk_register`) the theses or the
    Pakistan sizing don't reflect.
-6. **What's missing.** Anything a careful investor would track that this
+7. **What's missing.** Anything a careful investor would track that this
    system doesn't. Rank by expected effect on returns or risk.
 
 ## Write

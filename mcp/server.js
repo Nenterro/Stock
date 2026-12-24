@@ -24,6 +24,8 @@ import * as pf from './lib/portfolio.js';
 import { planContribution } from '../src/utils/portfolio_analytics.js';
 import { buildInputs, runModels } from '../src/utils/models/pipeline.js';
 import { DEFAULT_SLEEVES } from '../src/utils/models/construct.js';
+import { readFileSync } from 'node:fs';
+import { createShortlist, SOURCES, PLAN_KINDS, METRICS, LIST_SIZE } from './lib/shortlist.js';
 
 const server = new McpServer({ name: 'stock-tracker', version: '1.0.0' });
 
@@ -727,7 +729,7 @@ tool(
   {
     title: 'Record forward-test weights',
     description:
-      "Record the weights a forward-test portfolio holds from a date on (`System` = Claude's recommendation, `Optimiser` = raw model output). The monthly bookkeeping (mcp/automation/run.mjs) applies the latest weights recorded before each month ends. Record whenever the recommendation changes. Weights are fractions; CASH allowed.",
+      "Record the weights a forward-test portfolio holds from a date on (`System` = Claude's recommendation, `Optimiser` = raw model output). The monthly bookkeeping (mcp/automation/run.mjs) applies the weights in force when each month starts, so a change counts from the following month. Record whenever the recommendation changes. Weights are fractions; CASH allowed.",
     inputSchema: {
       portfolio: z.enum(['System', 'Optimiser']),
       weights: z.record(z.string(), z.number().min(0)),
@@ -744,6 +746,181 @@ tool(
     const saved = await upsertResearch('forward_test', '*', { portfolios: { ...(cur.portfolios || {}), [portfolio]: list } });
     return ok({ portfolio, recorded: list.length, from: from || today(), saved: Boolean(saved) });
   }
+);
+
+/* -------------------------------------------------------------------------- */
+/* The shortlist (lib/shortlist.js): reviewed stocks, ready for new money      */
+/* -------------------------------------------------------------------------- */
+
+const shortlist = createShortlist({ api, pf, store, today });
+const text = (t) => ({ content: [{ type: 'text', text: t }] });
+
+tool(
+  'find_stocks',
+  {
+    title: 'Find stocks worth a review',
+    description:
+      `Finds stocks without one score deciding. Pass/fail checks first (Shariah ratios and business, tradable, usable data), then six lists: cheap on DCF, cheap against peers, quality, growth with rising estimates, momentum, and all-rounders (top third in most families, whether or not they lead any), plus names on rotation. One line of figures per stock. Shortlisted, queued and recently reviewed names are left out unless \`everything\`. For your own screen on several figures at once, pass \`where\`: fields are value, quality, growth, estimates, momentum (percentiles 0-1), strongIn (how many families it is in the top third of), dcfGap, noGrowthGap, excessReturnGap, dividendsGap, midCycleGap, peerPEGap, peerForwardPEGap, peerEvEbitdaGap, peerFcfGap, peerPBGap, lowGap, highGap (value against price, 0.2 = worth 20% more), or any metric: ${METRICS.join(', ')}.`,
+    inputSchema: {
+      where: z.array(z.object({ field: z.string(), min: z.number().optional(), max: z.number().optional() })).default([]).describe('e.g. [{"field":"quality","min":0.6},{"field":"dcfGap","min":0.1},{"field":"peTTM","max":25}]'),
+      sort: z.string().optional().describe('A field, prefix - for descending; default: strong in most families'),
+      limit: z.number().int().min(1).max(200).default(60).describe('For a screen with `where`'),
+      everything: z.boolean().default(false).describe('Include shortlisted, queued and recently reviewed names')
+    }
+  },
+  async (a) => {
+    const res = await shortlist.find(a);
+    if (!res.hits) return text(shortlist.skimText(res));
+    const { skimLine, SKIM_HEADER } = await import('../src/utils/models/finder.js');
+    return text([`${res.matched} of ${res.passed} match.`, '', SKIM_HEADER, ...res.hits.map(skimLine)].join('\n'));
+  }
+);
+
+tool(
+  'edit_review_queue',
+  {
+    title: 'Queue stocks for review',
+    description: `Stocks waiting for a full review, in the order they will be done (${SOURCES.join(', ')}). Add names with a reason, remove names, or call it empty to read the queue. skimDone: true at the end of a weekly skim marks every name it showed as looked at, which moves the rotation on.`,
+    inputSchema: {
+      add: z.array(z.object({ symbol: z.string(), source: z.enum(SOURCES).default('skim'), reason: z.string().min(10).describe('Why it is worth a full review, with the figures that say so') })).default([]),
+      remove: z.array(z.string()).default([]),
+      skimDone: z.boolean().default(false)
+    }
+  },
+  async (a) => {
+    if (!a.add.length && !a.remove.length && !a.skimDone) return ok({ items: await shortlist.queueItems() });
+    return ok(await shortlist.editQueue(a));
+  }
+);
+
+tool(
+  'get_fact_sheet',
+  {
+    title: 'Every figure and valuation for a stock',
+    description:
+      'One stock (or up to 6 side by side) in full: every valuation method on its own with its gap to the price (DCF in a bear, base and bull case, no-growth value, excess return on book for financials, dividends, mid-cycle earnings, five peer comparisons, its own past P/E), which methods suit the kind of company and the range they give, how it ranks for value, quality, growth, estimates and momentum, all metrics, the smallest amount that can be bought, and which checks it fails. Prices are nightly; company figures refresh monthly (companyDataAsOf), so read get_fundamentals for the latest results. Free cash flow does not take off share-based pay.',
+    inputSchema: { symbols: z.array(z.string()).min(1).max(6) }
+  },
+  async ({ symbols }) => {
+    const m = await shortlist.factsFor(symbols);
+    const missing = symbols.map((s) => s.toUpperCase()).filter((s) => !m.has(s));
+    return ok({ stocks: Object.fromEntries(m), notInScreener: missing.length ? missing : undefined });
+  }
+);
+
+tool(
+  'save_review',
+  {
+    title: 'Save a full review of a stock',
+    description:
+      `Save a stock's review: a fair value range, strengths, risks and the full written analysis. It never says buy or avoid; that is decided across the whole list when money comes in. \`list\` says whether it belongs among the ${LIST_SIZE} best reviewed stocks; when the list is full, \`replaces\` names the weakest. The figures quoted in \`figures\` are checked against the data and a mismatch is refused. Reviewing a stock again revises its review.`,
+    inputSchema: {
+      symbol: symbolArg,
+      list: z.boolean(),
+      low: z.number().positive().describe('Bottom of the fair value range per share, listing currency'),
+      high: z.number().positive(),
+      rangeNote: z.string().optional().describe('Needed when the range lies wholly outside what the methods give'),
+      summary: z.string().max(400).describe('What the company is, what makes it attractive and the main doubt, in plain words'),
+      strengths: z.array(z.string()).min(1).max(6),
+      risks: z.array(z.string()).min(2).max(8),
+      wrongIf: z.array(z.string()).min(1).max(5).describe('Observable things that would end the case'),
+      confidence: z.enum(['low', 'medium', 'high']).describe('In the value range, not in the share price'),
+      figures: z.record(z.string(), z.number()).describe(`At least 5 figures the review rests on, by data name, e.g. {"price":67.4,"peTTM":20.1,"roe":0.443}`),
+      body: z.string().min(1200).describe('The full analysis in Markdown'),
+      whatChanged: z.string().optional().describe('On a repeat review: what is different from last time'),
+      nextReview: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Default three months on; sooner if results or a decision are due'),
+      replaces: z.string().optional(),
+      replaceReason: z.string().optional()
+    }
+  },
+  async (a) => ok(await shortlist.saveReview(a))
+);
+
+tool(
+  'record_second_read',
+  {
+    title: 'Second read of a review',
+    description: 'The independent check of a shortlisted review: `agrees`; `changed` (corrects the range or adds risks); or `unsound` (a real error: it leaves the list and goes back in the queue).',
+    inputSchema: {
+      symbol: symbolArg,
+      result: z.enum(['agrees', 'changed', 'unsound']),
+      note: z.string().min(20).describe('The strongest case against, and what you found'),
+      low: z.number().positive().optional(),
+      high: z.number().positive().optional(),
+      addRisks: z.array(z.string()).default([])
+    }
+  },
+  async (a) => ok(await shortlist.secondRead(a))
+);
+
+tool(
+  'drop_from_shortlist',
+  { title: 'Take a stock off the shortlist', description: 'Its review stays on file.', inputSchema: { symbol: symbolArg, reason: z.string().min(10) } },
+  async ({ symbol, reason }) => ok(await shortlist.drop(symbol, reason))
+);
+
+tool(
+  'get_shortlist',
+  {
+    title: 'The shortlist',
+    description: 'The reviewed stocks with their value ranges, risks, review dates and smallest purchase, the review queue and the forward plan. For deciding what to do with money, use get_decision_brief instead; for one full review, get_insight with its insightId.',
+    inputSchema: { full: z.boolean().default(false).describe('Include every figure and valuation method per stock') }
+  },
+  async ({ full }) => {
+    const o = await shortlist.overview();
+    const slim = ({ facts: f, history, ...e }) => ({ ...e, name: f?.name, price: f?.price, currency: f?.currency, strong: f?.strong, smallestBuyUsd: f?.smallestBuyUsd, agreement: f?.agreement });
+    return ok({ ...o, listed: full ? o.listed : o.listed.map(slim), passed: o.passed.map((e) => ({ symbol: e.symbol, summary: e.summary, reviewedAt: e.reviewedAt })), finder: o.finder && { lastSkim: o.finder.lastSkim, passed: o.finder.passed, checked: o.finder.checked } });
+  }
+);
+
+tool(
+  'get_decision_brief',
+  {
+    title: 'What to do with new money',
+    description:
+      'Start here whenever the user has money to invest or asks what to buy, sell or move. Returns the holdings, all shortlisted stocks with their ranges, risks, smallest purchase and costs, the forward plan, warnings, and the guide for deciding (add to holdings, new stocks, funds, or a larger switch). Price any proposal with price_moves before giving it. Read-only.',
+    inputSchema: { amount: z.number().min(0).default(0).describe('New money in USD; 0 to look at switches only') }
+  },
+  async ({ amount }) => {
+    const guide = readFileSync(new URL('./automation/DECIDE.md', import.meta.url), 'utf8');
+    return ok({ guide, ...(await shortlist.decisionBrief({ amount })) });
+  }
+);
+
+tool(
+  'price_moves',
+  {
+    title: 'Price a set of trades',
+    description: 'What a proposal costs and where it leaves the portfolio: whole shares and lots, commissions, spread, stamp duty and conversion, gains realised, dollars and rupees kept apart (rupees cannot be turned back into dollars), and the weights afterwards. Tax on gains is not included. Nothing is bought, sold or recorded.',
+    inputSchema: {
+      sells: z.array(z.object({ symbol: z.string(), usd: z.number().positive().optional(), all: z.boolean().optional() })).default([]),
+      buys: z.array(z.object({ symbol: z.string(), usd: z.number().positive() })).default([]),
+      newMoney: z.number().min(0).default(0).describe('New dollars'),
+      newMoneyPkr: z.number().min(0).default(0).describe('New or idle rupees, given in USD')
+    }
+  },
+  async (a) => ok(await shortlist.priceMoves(a))
+);
+
+tool(
+  'set_plan',
+  {
+    title: 'Forward plan',
+    description: 'What is being prepared for: saving up for a large lot, waiting for a price or result, or a bigger shift later. Replaces the whole list, so send every entry that should stay. Each needs a reason and a date to look again.',
+    inputSchema: {
+      entries: z.array(
+        z.object({
+          id: z.string().optional(),
+          kind: z.enum(PLAN_KINDS),
+          text: z.string().min(5),
+          reason: z.string().min(10),
+          reviewOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          symbols: z.array(z.string()).default([])
+        })
+      )
+    }
+  },
+  async ({ entries }) => ok(await shortlist.setPlan(entries))
 );
 
 /* -------------------------------------------------------------------------- */

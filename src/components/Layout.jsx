@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LineChart, BarChart2, Eye, Pin, PinOff, Plus, Home, Menu, Briefcase, MoreHorizontal, Settings, Filter, Sparkles, Target } from 'lucide-react';
+import { LineChart, BarChart2, Eye, Pin, PinOff, Plus, Home, Menu, Briefcase, MoreHorizontal, Settings, Filter, Sparkles, Target, ListChecks } from 'lucide-react';
 import AddTransactionModal from './AddTransactionModal';
 import MoreMenuModal from './MoreMenuModal';
 import { useData } from '../context/DataContext';
@@ -20,6 +20,7 @@ const NAV_SECTIONS = [
   ],
   [
     { path: '/screener', label: 'Screener', icon: Filter },
+    { path: '/shortlist', label: 'Shortlist', icon: ListChecks },
     { path: '/watchlist', label: 'Watchlist', icon: Eye },
     { path: '/insights', label: 'Insights', icon: Sparkles },
     { path: '/planner', label: 'Planner', icon: Target },

@@ -26,5 +26,4 @@ directory is the user's Personal Investment records.
   evidence and what to decide. Name the condition.
 - Nothing material: write nothing. RESULT says "no changes".
 
-Do not research new names and do not change front matter; the weekly
-research and the decision pack do that.
+Do not research new names and do not change front matter; the reviews do that.

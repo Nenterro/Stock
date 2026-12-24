@@ -10,6 +10,7 @@ import Insights from './pages/Insights';
 // Research pages carry the charting and analytics weight; load them on demand.
 const Analytics = lazy(() => import('./pages/Analytics'));
 const Screener = lazy(() => import('./pages/Screener'));
+const Shortlist = lazy(() => import('./pages/Shortlist'));
 const Planner = lazy(() => import('./pages/Planner'));
 const StockResearch = lazy(() => import('./pages/StockResearch'));
 const page = (el) => <Suspense fallback={<div className="rs-page" aria-busy="true" />}>{el}</Suspense>;
@@ -43,6 +44,7 @@ export default function App() {
           <Route path="analytics" element={page(<Analytics />)} />
           <Route path="watchlist" element={<Watchlist />} />
           <Route path="screener" element={page(<Screener />)} />
+          <Route path="shortlist" element={page(<Shortlist />)} />
           <Route path="insights" element={<Insights />} />
           <Route path="planner" element={page(<Planner />)} />
           <Route path="research/:symbol" element={page(<StockResearch />)} />

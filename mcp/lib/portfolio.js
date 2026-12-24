@@ -86,7 +86,7 @@ export async function xray({ currency = 'USD', portfolio } = {}) {
 }
 
 /**
- * Tier-1 statement tracking: PSX holdings, watchlist and planner targets.
+ * Tier-1 statement tracking: PSX holdings, watchlist, planner targets and the shortlist.
  * The backend can't read the (encrypted) portfolio, so this server tells it,
  * at most hourly, whenever it has the portfolio loaded anyway.
  */
@@ -100,7 +100,10 @@ async function pushStatementTracking(holdings) {
     const watch = rows.filter((r) => r.kind === 'watch').map((r) => r.symbol);
     const targets = Object.keys(rows.find((r) => r.kind === 'targets')?.data?.targets || {});
     // The backend ignores non-PSX symbols (no PSX filings to find).
-    await api.trackStatements([...new Set([...psxHeld, ...watch, ...targets])]);
+    // Reviews need the filings of what is on the shortlist or waiting for it.
+    const listed = rows.filter((r) => r.kind === 'shortlist' && r.data?.status === 'listed').map((r) => r.symbol);
+    const queued = (rows.find((r) => r.kind === 'review_queue')?.data?.items || []).map((q) => q.symbol);
+    await api.trackStatements([...new Set([...psxHeld, ...watch, ...targets, ...listed, ...queued])]);
   } catch {
     // Best effort: tracking catches up next time.
   }
