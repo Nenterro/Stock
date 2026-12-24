@@ -25,7 +25,9 @@ import { planContribution } from '../src/utils/portfolio_analytics.js';
 import { buildInputs, runModels } from '../src/utils/models/pipeline.js';
 import { DEFAULT_SLEEVES } from '../src/utils/models/construct.js';
 import { readFileSync } from 'node:fs';
-import { createShortlist, SOURCES, PLAN_KINDS, METRICS, LIST_SIZE } from './lib/shortlist.js';
+import { createShortlist, SOURCES, PLAN_KINDS, METRICS } from './lib/shortlist.js';
+import { FUND_METRICS } from './lib/funds.js';
+import { PLACES, FUND_GROUPS } from '../src/utils/models/places.js';
 
 const server = new McpServer({ name: 'stock-tracker', version: '1.0.0' });
 
@@ -813,12 +815,13 @@ tool(
   {
     title: 'Save a full review of a stock',
     description:
-      `Save a stock's review: a fair value range, strengths, risks and the full written analysis. It never says buy or avoid; that is decided across the whole list when money comes in. \`list\` says whether it belongs among the ${LIST_SIZE} best reviewed stocks; when the list is full, \`replaces\` names the weakest. The figures quoted in \`figures\` are checked against the data and a mismatch is refused. Reviewing a stock again revises its review.`,
+      `Save a stock's review: a fair value range, strengths, risks and the full written analysis. It never says buy or avoid; that is decided across the whole list when money comes in. \`list\` says whether it earns a place: up to ${PLACES.world} for stocks from the rest of the world and up to ${PLACES.pk} for Pakistani ones, counted apart. When its own places are full, \`replaces\` names the weakest one there. The figures quoted in \`figures\` are checked against the data and a mismatch is refused. Reviewing a stock again revises its review.`,
     inputSchema: {
       symbol: symbolArg,
       list: z.boolean(),
       low: z.number().positive().describe('Bottom of the fair value range per share, listing currency'),
       high: z.number().positive(),
+      lot: z.number().int().positive().optional().describe('Shares in one board lot; required for Hong Kong, where each company sets its own'),
       rangeNote: z.string().optional().describe('Needed when the range lies wholly outside what the methods give'),
       summary: z.string().max(400).describe('What the company is, what makes it attractive and the main doubt, in plain words'),
       strengths: z.array(z.string()).min(1).max(6),
@@ -837,16 +840,56 @@ tool(
 );
 
 tool(
+  'get_fund_facts',
+  {
+    title: 'Funds side by side',
+    description:
+      'Shariah share funds compared in USD: yearly cost, dividend tax for a Pakistani resident, P/E, expected return a year (after the cost, before dividend tax) and what that estimate rests on, returns over 1, 3 and 5 years, ups and downs, top holdings, sectors, countries, how much each has in common with the others (`sameAs`, a minimum from the holdings published), which of its companies the user owns directly, and the cost of buying $1,000. `missing` lists what no source gave. Call it empty for every candidate and reviewed fund.',
+    inputSchema: { symbols: z.array(z.string()).max(12).default([]) }
+  },
+  async ({ symbols }) => ok({ funds: Object.fromEntries(await shortlist.funds.facts(symbols)) })
+);
+
+tool(
+  'save_fund_review',
+  {
+    title: 'Save a review of a fund',
+    description: `Save a fund's review: the return a year to expect as a range, how it compares with its rivals, and the written analysis. It never says buy or avoid. \`list\` gives it one of ${PLACES.funds} fund places; when they are full, \`replaces\` names the weakest, or the weaker of two near-twins. The figures quoted are checked against the data and a mismatch is refused.`,
+    inputSchema: {
+      symbol: symbolArg,
+      list: z.boolean(),
+      group: z.enum(Object.keys(FUND_GROUPS)).optional().describe('Which market it covers; needed for a fund that is not a starting candidate'),
+      low: z.number().describe('Expected return a year in USD, as a fraction, after the fund cost, tax inside the fund and dividend tax: cautious'),
+      high: z.number().describe('The same if things go well'),
+      summary: z.string().max(400).describe('What it holds, what makes it the better or weaker choice in its market, and the main doubt, in plain words'),
+      versus: z.string().min(40).describe('Against its closest rivals by name: cost, tax, price of the holdings, spread, and which one is better for what'),
+      shariah: z.string().min(20).describe('The index or board that screens it, and the source'),
+      strengths: z.array(z.string()).min(1).max(6),
+      risks: z.array(z.string()).min(2).max(8),
+      wrongIf: z.array(z.string()).min(1).max(5),
+      confidence: z.enum(['low', 'medium', 'high']),
+      figures: z.record(z.string(), z.number()).describe(`At least 4 figures the review rests on, by data name: price, ${FUND_METRICS.join(', ')}`),
+      body: z.string().min(800).describe('The full analysis in Markdown'),
+      whatChanged: z.string().optional(),
+      nextReview: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Default six months on'),
+      replaces: z.string().optional(),
+      replaceReason: z.string().optional()
+    }
+  },
+  async (a) => ok(await shortlist.funds.saveReview(a))
+);
+
+tool(
   'record_second_read',
   {
     title: 'Second read of a review',
-    description: 'The independent check of a shortlisted review: `agrees`; `changed` (corrects the range or adds risks); or `unsound` (a real error: it leaves the list and goes back in the queue).',
+    description: 'The independent check of a shortlisted review, stock or fund: `agrees`; `changed` (corrects the range or adds risks); or `unsound` (a real error: it leaves the list and goes back in the queue).',
     inputSchema: {
       symbol: symbolArg,
       result: z.enum(['agrees', 'changed', 'unsound']),
       note: z.string().min(20).describe('The strongest case against, and what you found'),
-      low: z.number().positive().optional(),
-      high: z.number().positive().optional(),
+      low: z.number().optional().describe('Corrected low end: a price for a stock, a return a year (fraction) for a fund'),
+      high: z.number().optional(),
       addRisks: z.array(z.string()).default([])
     }
   },
@@ -855,7 +898,7 @@ tool(
 
 tool(
   'drop_from_shortlist',
-  { title: 'Take a stock off the shortlist', description: 'Its review stays on file.', inputSchema: { symbol: symbolArg, reason: z.string().min(10) } },
+  { title: 'Take a stock or fund off the shortlist', description: 'Its review stays on file.', inputSchema: { symbol: symbolArg, reason: z.string().min(10) } },
   async ({ symbol, reason }) => ok(await shortlist.drop(symbol, reason))
 );
 
@@ -863,13 +906,13 @@ tool(
   'get_shortlist',
   {
     title: 'The shortlist',
-    description: 'The reviewed stocks with their value ranges, risks, review dates and smallest purchase, the review queue and the forward plan. For deciding what to do with money, use get_decision_brief instead; for one full review, get_insight with its insightId.',
+    description: 'The reviewed stocks and funds with their ranges, risks, review dates and smallest purchase, how many places are filled, the review queue and the forward plan. For deciding what to do with money, use get_decision_brief instead; for one full review, get_insight with its insightId.',
     inputSchema: { full: z.boolean().default(false).describe('Include every figure and valuation method per stock') }
   },
   async ({ full }) => {
     const o = await shortlist.overview();
     const slim = ({ facts: f, history, ...e }) => ({ ...e, name: f?.name, price: f?.price, currency: f?.currency, strong: f?.strong, smallestBuyUsd: f?.smallestBuyUsd, agreement: f?.agreement });
-    return ok({ ...o, listed: full ? o.listed : o.listed.map(slim), passed: o.passed.map((e) => ({ symbol: e.symbol, summary: e.summary, reviewedAt: e.reviewedAt })), finder: o.finder && { lastSkim: o.finder.lastSkim, passed: o.finder.passed, checked: o.finder.checked } });
+    return ok({ ...o, funds: full ? o.funds : o.funds.map(({ facts: f, history, ...e }) => ({ ...e, name: f?.name, price: f?.price, costAYear: f?.metrics?.expenseRatio })), listed: full ? o.listed : o.listed.map(slim), passed: o.passed.map((e) => ({ symbol: e.symbol, summary: e.summary, reviewedAt: e.reviewedAt })), finder: o.finder && { lastSkim: o.finder.lastSkim, passed: o.finder.passed, checked: o.finder.checked } });
   }
 );
 
@@ -878,7 +921,7 @@ tool(
   {
     title: 'What to do with new money',
     description:
-      'Start here whenever the user has money to invest or asks what to buy, sell or move. Returns the holdings, all shortlisted stocks with their ranges, risks, smallest purchase and costs, the forward plan, warnings, and the guide for deciding (add to holdings, new stocks, funds, or a larger switch). Price any proposal with price_moves before giving it. Read-only.',
+      'Start here whenever the user has money to invest or asks what to buy, sell or move. Returns the holdings, the funds compared with each other, all shortlisted stocks with their ranges, risks, smallest purchase, costs and the funds each has to beat, the forward plan, warnings, and the guide for deciding (add to holdings, new stocks, funds, or a larger switch). Price any proposal with price_moves before giving it. Read-only.',
     inputSchema: { amount: z.number().min(0).default(0).describe('New money in USD; 0 to look at switches only') }
   },
   async ({ amount }) => {
@@ -891,7 +934,7 @@ tool(
   'price_moves',
   {
     title: 'Price a set of trades',
-    description: 'What a proposal costs and where it leaves the portfolio: whole shares and lots, commissions, spread, stamp duty and conversion, gains realised, dollars and rupees kept apart (rupees cannot be turned back into dollars), and the weights afterwards. Tax on gains is not included. Nothing is bought, sold or recorded.',
+    description: 'What a proposal costs and where it leaves the portfolio: whole shares and lots, commissions, spread, stamp duty and conversion, gains realised, dollars and rupees kept apart (rupees cannot be turned back into dollars), the weights afterwards, and how bumpy the portfolio would have been over the same past months before and after (`pastRisk`). Tax on gains is not included. Nothing is bought, sold or recorded.',
     inputSchema: {
       sells: z.array(z.object({ symbol: z.string(), usd: z.number().positive().optional(), all: z.boolean().optional() })).default([]),
       buys: z.array(z.object({ symbol: z.string(), usd: z.number().positive() })).default([]),

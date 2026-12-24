@@ -37,15 +37,20 @@ how to test it, and the risk. The user approves in a session.
    (`list_insights`)? Failed and missing runs raise an alert by themselves
    (`health.mjs`); check that one was raised for each gap you find. Every task
    writes a dated log; a task that should have run and has no log is a finding.
-3. **The shortlist** (`get_shortlist`). Is it filling (40 places)? Reviews
+3. **The shortlist** (`get_shortlist`). Are the places filling (`places`: 40 for the
+   rest of the world, up to 12 for Pakistan, 10 for funds)? Is a Pakistani
+   place taken by a stock with no reason to beat the Meezan Pakistan ETF? Reviews
    overdue, second reads waiting more than a week, names stuck in the queue?
    Does one sector, country or kind of bet crowd it? Read two reviews in full:
    are the figures dated and right, does the range follow from the methods, is
    the case against a real one? Plan entries past their date.
 4. **Models.** The optimiser and the 0-100 score no longer choose anything;
-   they are controls. The monthly forward test compares the shortlist (equal
-   parts), the old score's top 40, plain funds and the market: after a year,
-   say whether the shortlist is ahead of the old score and of the funds. `get_signal_quality`: which signals have predicted returns
+   they are controls. The monthly forward test scores the shortlist's
+   Pakistani stocks against MZNPETF, the rest against ISWD, and both against
+   the old score's picks, in equal parts, with a running total. Under a year,
+   say only that it is early. After a year say who is ahead. If either set is
+   still behind its fund after two years, propose that its money goes to the
+   fund instead. `get_signal_quality`: which signals have predicted returns
    in which markets (rank IC with its t-stat; quintile spread), whether the
    implied return's calibration slope differs from the value weight in use
    (0.4 prior), and whether it predicts better on stable than on volatile or

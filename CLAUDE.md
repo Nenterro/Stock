@@ -375,9 +375,20 @@ multiples were more than 1.5x apart for 59% of stocks. It stays as a control.
 3. **Review** (nightly, `RESEARCH.md`): a full review with a value range. It
    carries **no buy, watch or avoid**. `save_review` checks the figures it
    quotes against the data and refuses a mismatch.
-4. **Second read** (`CHALLENGE.md`): an independent session on every newly
+   Places (`src/utils/models/places.js`) come in three sets that never compete
+   for a place: up to 40 for the rest of the world, up to 12 for Pakistan and
+   up to 10 for funds. They are limits, not targets, and no other country has
+   places set aside.
+4. **Funds** (`FUNDS.md`, `mcp/lib/funds.js`, kind `fund`): after the stocks,
+   up to two a night while any wait, then every six months. The review gives
+   an expected return a year after cost and tax, against its rivals. The user
+   wants funds as the core and single stocks around them (core and satellite),
+   with no fixed split: a stock needs a reason to beat the best fund for its
+   own market. Return comes first; spreading out wins only when it is material
+   and the return given up is shown.
+5. **Second read** (`CHALLENGE.md`): an independent session on every newly
    listed or revised review.
-5. **Decide** (`DECIDE.md`, `get_decision_brief`, `price_moves`): only when
+6. **Decide** (`DECIDE.md`, `get_decision_brief`, `price_moves`): only when
    the user has money, across the list, the holdings, the funds and the plan.
 
 - `src/utils/models/valuations.js` works out each method apart (DCF in three
@@ -395,9 +406,12 @@ multiples were more than 1.5x apart for 59% of stocks. It stays as a control.
   10-point cut in estimates, a failed check or after three months. App:
   `/shortlist` (`src/pages/Shortlist.jsx`), where the user can also ask for a
   review.
-- Judging it: `control` records the shortlist and the old score's top 40 each
-  week, before the outcome; the monthly bookkeeping compares both, in equal
-  parts, with the funds and the market.
+- Judging it: `control` records the shortlist and the old score's picks each
+  week, before the outcome, Pakistan and the rest of the world apart. The
+  monthly bookkeeping scores the first against MZNPETF and the second against
+  ISWD, in equal parts, with running totals.
+- Hong Kong board lots differ by company, so a review of a `.HK` stock has to
+  give `lot`; without one the smallest purchase is shown as unknown.
 
 ### Investment automation (`mcp/automation/`)
 

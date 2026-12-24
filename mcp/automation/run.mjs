@@ -43,7 +43,8 @@ import * as store from '../lib/store.js';
 import { buildInputs, runModels } from '../../src/utils/models/pipeline.js';
 import { POLICY_SLEEVES } from '../../src/utils/models/construct.js';
 import { EXCLUDED_INDUSTRY } from '../../src/utils/models/finder.js';
-import { createShortlist, LIST_SIZE } from '../lib/shortlist.js';
+import { createShortlist } from '../lib/shortlist.js';
+import { FUND_GROUPS, YARDSTICK } from '../../src/utils/models/places.js';
 import { checkRuns, readStatus } from './health.mjs';
 
 const args = process.argv.slice(2);
@@ -380,14 +381,14 @@ async function shortlistTask() {
   log(`shortlist: ${r.refreshed} refreshed, ${r.queued.length} queued (${r.queued.join(', ') || 'none'}), ${r.waiting} waiting${r.problems.length ? `; ${r.problems.join(' | ')}` : ''}`);
   // The same list as an insight, so a chat that can only read insights has it.
   const o = await shortlist.overview();
-  if (!o.listed.length && !o.queue.length) return;
+  if (!o.listed.length && !o.funds.length && !o.queue.length) return;
   const n = (x) => (x == null ? '-' : Number(x.toPrecision(4)).toLocaleString('en-US'));
   const st = await state();
   const saved = await saveInsight({
     id: st.shortlistInsightId,
     kind: 'screen',
     title: 'Shortlist: where it stands',
-    summary: `${o.listed.length} of ${LIST_SIZE} places filled, ${o.queue.length} stocks waiting for a review.`,
+    summary: `Places filled: ${o.places.world} for the rest of the world, ${o.places.pakistan} for Pakistan, ${o.places.funds} for funds. ${o.queue.length} waiting for a review.`,
     symbols: [],
     body: [
       `Reviewed stocks as of ${TODAY}, widest gap to the middle of the value range first. No line is a recommendation to buy: that is decided across the whole list, the holdings and the funds when there is money to invest.`,
@@ -397,6 +398,12 @@ async function shortlistTask() {
       ...o.listed.map((e) => `| ${e.symbol} ${e.facts?.name || ''} | ${n(e.facts?.price)} ${e.facts?.currency || ''} | ${n(e.low)} to ${n(e.high)} | ${e.confidence} | ${usd(e.facts?.smallestBuyUsd)} | ${e.reviewedAt} | ${e.secondRead?.result || 'waiting'} |`),
       '',
       ...o.listed.map((e) => `**${e.symbol}:** ${e.summary} Main risk: ${e.risks?.[0] || '-'}`),
+      '',
+      '**Funds, expected return a year in USD after costs and dividend tax**',
+      '',
+      '| Fund | Market | Return a year | Cost a year | Confidence | Reviewed |',
+      '|---|---|---|---|---|---|',
+      ...[...o.funds].sort((a, b) => b.low + b.high - a.low - a.high).map((e) => `| ${e.symbol} ${e.facts?.name || ''} | ${FUND_GROUPS[e.group]} | ${pct(e.low)} to ${pct(e.high)} | ${pct(e.facts?.metrics?.expenseRatio)} | ${e.confidence} | ${e.reviewedAt} |`),
       '',
       '**Plan**',
       '',
@@ -502,11 +509,17 @@ async function bookkeeping() {
   const asOf = (list) => (list || []).filter((x) => x.from <= start1).sort((a, b) => (a.from < b.from ? 1 : -1))[0]?.weights || null;
   const snapshots = rows.filter((r) => r.kind === 'model_snapshot' && r.symbol <= start1).sort((a, b) => (a.symbol < b.symbol ? 1 : -1));
   const control = rows.filter((r) => r.kind === 'control' && r.symbol <= start1).sort((a, b) => (a.symbol < b.symbol ? 1 : -1))[0]?.data;
-  const equal = (list) => (list?.length >= 10 ? Object.fromEntries(list.map((s) => [s, 1 / list.length])) : null);
+  // The Pakistani places may stay few, so three stocks are enough to score them.
+  const equal = (list, least = 10) => (list?.length >= least ? Object.fromEntries(list.map((s) => [s, 1 / list.length])) : null);
   const sets = {
     System: asOf(recorded.System),
-    Shortlist: equal(control?.shortlist),
-    'Old score': equal(control?.oldScore),
+    'Shortlist, world': equal(control?.world),
+    'Old score, world': equal(control?.oldWorld),
+    'Shortlist, Pakistan': equal(control?.pk, 3),
+    'Old score, Pakistan': equal(control?.oldPk, 3),
+    'World fund': { [YARDSTICK.world]: 1 },
+    'Pakistan fund': { [YARDSTICK.pk]: 1 },
+    ...Object.fromEntries((control?.funds || []).map((s) => [`Fund ${s}`, { [s]: 1 }])),
     Optimiser: snapshots[0]?.data?.variants?.[0]?.weights || asOf(recorded.Optimiser),
     ...BENCHMARKS
   };
@@ -563,17 +576,28 @@ async function bookkeeping() {
     md = lines.join('\n');
     if (!DRY) writeFileSync(ftPath, md);
   }
-  await upsertResearch('forward_test', '*', { months: { ...(ft.months || {}), [month]: result } });
+  const months = { ...(ft.months || {}), [month]: result };
+  await upsertResearch('forward_test', '*', { months });
+  // Running totals over the months both sides have, so one good month doesn't decide.
+  const total = (a, b) => {
+    const both = Object.values(months).filter((m) => m[a] != null && m[b] != null);
+    const grow = (k) => both.reduce((x, m) => x * (1 + m[k]), 1) - 1;
+    return both.length ? `| ${a} | ${pct(grow(a))} | ${b} | ${pct(grow(b))} | ${both.length} |` : null;
+  };
+  const totals = [['Shortlist, world', 'World fund'], ['Shortlist, Pakistan', 'Pakistan fund'], ['Shortlist, world', 'Old score, world'], ['Shortlist, Pakistan', 'Old score, Pakistan']].map(([a, b]) => total(a, b)).filter(Boolean);
   await saveInsight({
     kind: 'portfolio-review',
     title: `Forward test: ${month}`,
     summary: `Actual ${pct(result.Actual)}, System ${pct(result.System)}, Optimiser ${pct(result.Optimiser)}, Funds-only ${pct(result['Funds-only'])}, ACWI ${pct(result['Market (ACWI)'])}.`,
     body: [
-      `Returns for ${month} in USD. Weight-based portfolios are rebalanced monthly to their recorded weights; Actual is the app's time-weighted return. Shortlist and Old score hold their stocks in equal parts, as recorded before the month began. One month is noise: judge after four quarters.`,
+      `Returns for ${month} in USD. Weight-based portfolios are rebalanced monthly to their recorded weights; Actual is the app's time-weighted return. Shortlist and Old score hold their stocks in equal parts, as recorded before the month began. Pakistani stocks are scored against ${YARDSTICK.pk}, the rest against ${YARDSTICK.world}. One month is noise: judge after four quarters.`,
       '',
       '| Portfolio | Return |',
       '|---|---|',
-      ...['Actual', 'System', 'Shortlist', 'Old score', 'Optimiser', 'Funds-only', 'Market (ACWI)', 'Previous'].map((k) => `| ${k} | ${pct(result[k])} |`),
+      ...['Actual', 'System', 'Shortlist, world', 'Old score, world', 'World fund', 'Shortlist, Pakistan', 'Old score, Pakistan', 'Pakistan fund', 'Optimiser', 'Funds-only', 'Market (ACWI)', 'Previous'].map((k) => `| ${k} | ${pct(result[k])} |`),
+      ...Object.keys(result).filter((k) => k.startsWith('Fund ')).map((k) => `| ${k} | ${pct(result[k])} |`),
+      '',
+      ...(totals.length ? ['**Since recording began**', '', '| | Total | Against | Total | Months |', '|---|---|---|---|---|', ...totals] : []),
       '',
       scored.length ? `**Ledger entries scored:**\n${scored.map((s) => `- ${s}`).join('\n')}` : '_No ledger entries due._'
     ].join('\n')

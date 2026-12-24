@@ -8,7 +8,8 @@
 # mcp/automation/<TASK>.md. Logs: ~/stock-automation/logs/claude-<task>-<date>.log.
 #
 #   <TASK>_MODEL     overrides the model, e.g. AUDIT_MODEL=claude-opus-5-5
-#   RESEARCH_NAMES   full reviews per research run (default 3)
+#   RESEARCH_NAMES   full stock reviews per research run (default 3)
+#   RESEARCH_FUNDS   fund reviews after them, when any are waiting (default 2)
 #   CHALLENGE_NAMES  second reads per challenge run (default 4)
 #
 # How each run ended goes to ~/stock-automation/status/<task> (health.mjs), and
@@ -44,7 +45,7 @@ report() {
 # Models: Opus for every task (Max plan since November 2026).
 case "$task" in
   watch) default_model="claude-opus-5-5"; minutes=30 ;;
-  research) default_model="claude-opus-5-5"; minutes=150 ;;
+  research) default_model="claude-opus-5-5"; minutes=180 ;;
   challenge) default_model="claude-opus-5-5"; minutes=120 ;;
   skim) default_model="claude-opus-5-5"; minutes=60 ;;
   audit) default_model="claude-opus-5-5"; minutes=120 ;;
@@ -62,7 +63,7 @@ cat >"$mcpconf" <<EOF
 EOF
 
 # Read-only market and portfolio tools for every task; writes per task.
-READ="mcp__stock-tracker__stock_status,mcp__stock-tracker__get_portfolio,mcp__stock-tracker__get_xray,mcp__stock-tracker__get_performance,mcp__stock-tracker__get_transactions,mcp__stock-tracker__get_fundamentals,mcp__stock-tracker__get_technicals,mcp__stock-tracker__get_fund_holdings,mcp__stock-tracker__get_price_history,mcp__stock-tracker__get_quotes,mcp__stock-tracker__search_assets,mcp__stock-tracker__screen_stocks,mcp__stock-tracker__plan_contribution,mcp__stock-tracker__get_expected_returns,mcp__stock-tracker__get_signal_quality,mcp__stock-tracker__build_model_portfolio,mcp__stock-tracker__get_statements,mcp__stock-tracker__get_data_quality,mcp__stock-tracker__get_jobs,mcp__stock-tracker__get_news,mcp__stock-tracker__get_geo_brief,mcp__stock-tracker__get_risk_register,mcp__stock-tracker__get_research,mcp__stock-tracker__list_insights,mcp__stock-tracker__get_insight,mcp__stock-tracker__find_stocks,mcp__stock-tracker__get_fact_sheet,mcp__stock-tracker__get_shortlist"
+READ="mcp__stock-tracker__stock_status,mcp__stock-tracker__get_portfolio,mcp__stock-tracker__get_xray,mcp__stock-tracker__get_performance,mcp__stock-tracker__get_transactions,mcp__stock-tracker__get_fundamentals,mcp__stock-tracker__get_technicals,mcp__stock-tracker__get_fund_holdings,mcp__stock-tracker__get_price_history,mcp__stock-tracker__get_quotes,mcp__stock-tracker__search_assets,mcp__stock-tracker__screen_stocks,mcp__stock-tracker__plan_contribution,mcp__stock-tracker__get_expected_returns,mcp__stock-tracker__get_signal_quality,mcp__stock-tracker__build_model_portfolio,mcp__stock-tracker__get_statements,mcp__stock-tracker__get_data_quality,mcp__stock-tracker__get_jobs,mcp__stock-tracker__get_news,mcp__stock-tracker__get_geo_brief,mcp__stock-tracker__get_risk_register,mcp__stock-tracker__get_research,mcp__stock-tracker__list_insights,mcp__stock-tracker__get_insight,mcp__stock-tracker__find_stocks,mcp__stock-tracker__get_fact_sheet,mcp__stock-tracker__get_fund_facts,mcp__stock-tracker__get_shortlist"
 FILES="Read,Write,Edit,Glob,Grep"
 # Traders: market and news data only (no portfolio, research, insights,
 # signal quality or optimiser), so their record is independent.
@@ -70,7 +71,7 @@ MARKET="mcp__stock-tracker__get_fundamentals,mcp__stock-tracker__get_technicals,
 case "$task" in
   watch) TOOLS="$READ,$FILES,mcp__stock-tracker__save_insight" ;;
   skim) TOOLS="$READ,Read,Glob,Grep,mcp__stock-tracker__edit_review_queue" ;;
-  research) TOOLS="$READ,$FILES,WebSearch,WebFetch,mcp__stock-tracker__save_review,mcp__stock-tracker__edit_review_queue,mcp__stock-tracker__drop_from_shortlist" ;;
+  research) TOOLS="$READ,$FILES,WebSearch,WebFetch,mcp__stock-tracker__save_review,mcp__stock-tracker__save_fund_review,mcp__stock-tracker__set_fund_composition,mcp__stock-tracker__edit_review_queue,mcp__stock-tracker__drop_from_shortlist" ;;
   audit) TOOLS="$READ,$FILES,WebSearch,mcp__stock-tracker__save_insight,mcp__stock-tracker__run_job,mcp__stock-tracker__retry_statement,mcp__stock-tracker__edit_review_queue,mcp__stock-tracker__set_note" ;;
   challenge) TOOLS="$READ,Read,Glob,Grep,WebSearch,WebFetch,mcp__stock-tracker__record_second_read" ;;
   signals) TOOLS="$READ,$FILES,WebSearch,WebFetch,mcp__stock-tracker__save_insight" ;;
@@ -82,7 +83,7 @@ esac
 
 extra=""
 if [ "$task" = research ]; then
-  extra=" Review at most ${RESEARCH_NAMES:-3} stock(s) this run."
+  extra=" Review at most ${RESEARCH_NAMES:-3} stock(s) this run, then at most ${RESEARCH_FUNDS:-2} fund(s) if any are waiting (FUNDS.md, in the same folder)."
 fi
 if [ "$task" = challenge ]; then
   # Shortlisted reviews no second session has read yet. None: no session.
