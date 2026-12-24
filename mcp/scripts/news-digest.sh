@@ -4,12 +4,12 @@
 # mcp/news-server.js), tags them, writes the brief and updates the risk
 # register. Instructions: mcp/news/DIGEST.md.
 #
-#   NEWS_MODEL   Claude model alias (default sonnet)
+#   NEWS_MODEL   Claude model (default claude-sonnet-5-6)
 set -uo pipefail
 
 export PATH="$HOME/.local/node/bin:$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)" # mcp/
-MODEL="${NEWS_MODEL:-sonnet}"
+MODEL="${NEWS_MODEL:-claude-sonnet-5-6}"
 API="${STOCK_API_LOCAL:-http://localhost:3005}"
 export STOCK_API_URL="${STOCK_API_URL:-$API,https://stock-api.huzaifa.page,https://huz-stock.duckdns.org}"
 export EXTRACTOR_NAME="claude-code-cron"

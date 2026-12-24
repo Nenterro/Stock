@@ -278,21 +278,25 @@ export const STRATEGIES = [
     }
   },
 
-  /* --- Claude traders (phase 2) --- */
+  /* --- Claude traders (phase 2) ---
+   * Version 2 (December 2026): the sessions moved from Opus 5.5 to Sonnet 5.6.
+   * The model is the strategy here, so each starts a new record. */
   ...[
     {
       id: 'claude-news',
+      version: 2,
       name: 'Claude trader: short-term (news)',
       maxPositions: 10,
       rules:
-        'A daily Claude session (Opus, weeknights after the US close, instructions in mcp/automation/TRADER_NEWS.md) trades on news, the risk register and price action, holding days to a few weeks. It sees only its own desk (its portfolio, the universe, its journal) and read-only market and news tools: not the user\'s portfolio, research, insights or the other strategies. Long only, the month\'s universe plus the core funds, at most 10 positions, buys of $300+, no position above 20% of the portfolio; every decision states a reason, a "wrong if" and a horizon. Its orders fill at the next close.'
+        'A daily Claude session (Sonnet 5.6, weeknights after the US close, instructions in mcp/automation/TRADER_NEWS.md) trades on news, the risk register and price action, holding days to a few weeks. It sees only its own desk (its portfolio, the universe, its journal) and read-only market and news tools: not the user\'s portfolio, research, insights or the other strategies. Long only, the month\'s universe plus the core funds, at most 10 positions, buys of $300+, no position above 20% of the portfolio; every decision states a reason, a "wrong if" and a horizon. Its orders fill at the next close.'
     },
     {
       id: 'claude-fundamental',
+      version: 2,
       name: 'Claude trader: fundamental',
       maxPositions: 20,
       rules:
-        'A weekly Claude session (Opus, Saturdays, instructions in mcp/automation/TRADER_FUNDAMENTAL.md) picks stocks on fundamentals: valuation on recurring earnings, statements, estimate revisions, results and guidance, and news, holding for months. It sees only its own desk and read-only market tools (no optimiser, no user portfolio, research, insights or other strategies) and keeps its own theses. Long only, the month\'s universe plus the core funds, at most 20 positions, buys of $300+, no position above 20% of the portfolio; every decision states a reason, a "wrong if" and a horizon. Its orders fill at the next close.'
+        'A weekly Claude session (Sonnet 5.6, Saturdays, instructions in mcp/automation/TRADER_FUNDAMENTAL.md) picks stocks on fundamentals: valuation on recurring earnings, statements, estimate revisions, results and guidance, and news, holding for months. It sees only its own desk and read-only market tools (no optimiser, no user portfolio, research, insights or other strategies) and keeps its own theses. Long only, the month\'s universe plus the core funds, at most 20 positions, buys of $300+, no position above 20% of the portfolio; every decision states a reason, a "wrong if" and a horizon. Its orders fill at the next close.'
     }
   ].map((t) => ({
     ...t,

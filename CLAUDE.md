@@ -419,8 +419,10 @@ Runs on the home server from cron (UTC; Pakistan is UTC+5), using the
 server's clone of this repo (`~/stock-tracker`, pulled nightly at 21:50) and
 its `mcp/.env`, which since November 2026 also holds the E2EE PIN and login
 session, so it can read the portfolio unattended. Transaction writes are off
-there. Since the move to the Max plan (November 2026) every Claude task runs
-on Opus.
+there. The Claude tasks run on the Max plan: Sonnet 5.6 since 24 December
+2026 (Opus before), except `challenge`, on Opus 5.6, so that a stronger model
+checks what Sonnet wrote. `mcp/scripts/` runs on Sonnet 5.6 too. The models
+are named in the scripts, never by alias, so that a change is a commit.
 
 - `cron.sh <task>` runs `run.mjs` (plain code, no Claude):
   - `alerts`: nightly 21:55. Then, in the same run, `shortlist` (refresh and

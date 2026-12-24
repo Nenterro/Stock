@@ -8,7 +8,7 @@
 # fails is held for review rather than stored.
 #
 #   STATEMENTS_MAX     filings per run (default 20)
-#   STATEMENTS_MODEL   Claude model alias (default sonnet)
+#   STATEMENTS_MODEL   Claude model (default claude-sonnet-5-6)
 #
 # Setup and cron line: see CLAUDE.md ("Statement extraction").
 set -uo pipefail
@@ -16,7 +16,7 @@ set -uo pipefail
 export PATH="$HOME/.local/node/bin:$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)" # mcp/
 MAX="${STATEMENTS_MAX:-20}"
-MODEL="${STATEMENTS_MODEL:-sonnet}"
+MODEL="${STATEMENTS_MODEL:-claude-sonnet-5-6}"
 # Wait out a usage-limit reset for up to this many hours.
 stop_at=$(( $(date +%s) + ${STATEMENTS_HOURS:-4} * 3600 ))
 API="${STOCK_API_LOCAL:-http://localhost:3005}"

@@ -7,7 +7,7 @@
 # server and only the tools that task needs. Instructions:
 # mcp/automation/<TASK>.md. Logs: ~/stock-automation/logs/claude-<task>-<date>.log.
 #
-#   <TASK>_MODEL     overrides the model, e.g. AUDIT_MODEL=claude-opus-5-5
+#   <TASK>_MODEL     overrides the model, e.g. AUDIT_MODEL=claude-opus-5-6
 #   RESEARCH_NAMES   full stock reviews per research run (default 3)
 #   RESEARCH_FUNDS   fund reviews after them, when any are waiting (default 2)
 #   CHALLENGE_NAMES  second reads per challenge run (default 4)
@@ -42,16 +42,17 @@ report() {
   [ "$1" = ok ] || timeout 300 node "$here/automation/run.mjs" health >>"$log" 2>&1
 }
 
-# Models: Opus for every task (Max plan since November 2026).
+# Models: Sonnet 5.6, except the second read, which stays on Opus so that the
+# model checking a review is a stronger one than the model that wrote it.
 case "$task" in
-  watch) default_model="claude-opus-5-5"; minutes=30 ;;
-  research) default_model="claude-opus-5-5"; minutes=180 ;;
-  challenge) default_model="claude-opus-5-5"; minutes=120 ;;
-  skim) default_model="claude-opus-5-5"; minutes=60 ;;
-  audit) default_model="claude-opus-5-5"; minutes=120 ;;
-  signals) default_model="claude-opus-5-5"; minutes=60 ;;
-  trader-news) default_model="claude-opus-5-5"; minutes=45 ;;
-  trader-fundamental) default_model="claude-opus-5-5"; minutes=150 ;;
+  watch) default_model="claude-sonnet-5-6"; minutes=30 ;;
+  research) default_model="claude-sonnet-5-6"; minutes=180 ;;
+  challenge) default_model="claude-opus-5-6"; minutes=120 ;;
+  skim) default_model="claude-sonnet-5-6"; minutes=60 ;;
+  audit) default_model="claude-sonnet-5-6"; minutes=120 ;;
+  signals) default_model="claude-sonnet-5-6"; minutes=60 ;;
+  trader-news) default_model="claude-sonnet-5-6"; minutes=45 ;;
+  trader-fundamental) default_model="claude-sonnet-5-6"; minutes=150 ;;
   *) echo "unknown task $task" >>"$log"; exit 2 ;;
 esac
 model_var="${TASK}_MODEL"

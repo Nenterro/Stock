@@ -257,9 +257,19 @@ export async function runPaper(o) {
   // the other strategies): orders.json in, brief.json out.
   const desks = o.tradersDir || process.env.PAPER_TRADERS_DIR || join(homedir(), 'stock-automation', 'traders');
   const consumed = {};
+  const restarted = new Set(); // strategies whose version changed tonight
   const claudeOrders = (id) => {
     const f = join(desks, id, 'orders.json');
     if (!existsSync(f)) return null;
+    if (restarted.has(id)) {
+      // Written by the previous version, for the portfolio it had.
+      log(`${id}: orders.json is from the previous version; set aside`);
+      if (!o.dry) {
+        mkdirSync(join(desks, id, 'done'), { recursive: true });
+        renameSync(f, join(desks, id, 'done', `previous-version-${date}.json`));
+      }
+      return null;
+    }
     const raw = readJson(f, null);
     if (!raw) {
       log(`${id}: orders.json does not parse; ignored`);
@@ -282,7 +292,12 @@ export async function runPaper(o) {
   for (const s of STRATEGIES) {
     let p = states[s.id];
     if (p && p.version !== s.version) {
-      renameSync(join(dir, 'state', `${s.id}.json`), join(dir, 'state', `${s.id}.v${p.version}.json`));
+      if (!o.dry) renameSync(join(dir, 'state', `${s.id}.json`), join(dir, 'state', `${s.id}.v${p.version}.json`));
+      const journal = join(desks, s.id, 'journal.md');
+      if (s.claude && !o.dry && existsSync(journal)) {
+        appendFileSync(journal, `\n## ${date}: new record (version ${s.version})\n\nThe portfolio restarted from $${START_USD.toLocaleString('en-US')} in cash. Positions in the entries above belong to version ${p.version}; brief.json shows what is held now.\n`);
+      }
+      restarted.add(s.id);
       p = null;
     }
     if (!p) {
