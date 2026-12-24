@@ -10,7 +10,7 @@
 #   ARCHIVE_HOURS   stop starting new reports after this many hours (default 6)
 #   Pause: touch ~/stock-archive/PAUSE (rm to resume).
 #   It yields while extract-statements.sh runs.
-#   ARCHIVE_MODEL   Claude model alias (default sonnet)
+#   ARCHIVE_MODEL   Claude model (default claude-sonnet-5-6)
 set -uo pipefail
 
 export PATH="$HOME/.local/node/bin:$HOME/.local/bin:$PATH"
@@ -18,7 +18,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)" # mcp/
 MAX="${ARCHIVE_MAX:-400}"
 HOURS="${ARCHIVE_HOURS:-6}"
 stop_at=$(( $(date +%s) + HOURS * 3600 ))
-MODEL="${ARCHIVE_MODEL:-sonnet}"
+MODEL="${ARCHIVE_MODEL:-claude-sonnet-5-6}"
 API="${STOCK_API_LOCAL:-http://localhost:3005}"
 export STOCK_API_URL="${STOCK_API_URL:-$API,https://stock-api.huzaifa.page,https://huz-stock.duckdns.org}"
 export STOCK_API_HOST_DATA="${STOCK_API_HOST_DATA:-$HOME/Docker/stock-api/data}"

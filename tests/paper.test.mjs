@@ -186,3 +186,53 @@ test('a trim sells part of a position, rounded up to whole shares', () => {
   fillPending(p, d[1], m, []);
   assert.equal(p.positions.X.shares, 66);
 });
+
+test('a new version of a Claude trader: old record kept, new one from cash, old orders set aside', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { runPaper } = await import('../mcp/paper/run.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'paper-'));
+  const pi = join(root, 'pi');
+  const desks = join(root, 'desks');
+  const state = join(pi, 'strategies', 'state');
+  mkdirSync(state, { recursive: true });
+  const read = (...f) => readFileSync(join(...f), 'utf8');
+  const traders = STRATEGIES.filter((s) => s.claude);
+  for (const s of traders) {
+    const old = newPortfolio({ id: s.id, version: s.version - 1, startedAt: '2026-11-25', cash: 123 });
+    writeFileSync(join(state, `${s.id}.json`), JSON.stringify({ ...old, lastRunDate: '2026-12-22' }));
+    mkdirSync(join(desks, s.id), { recursive: true });
+    writeFileSync(join(desks, s.id, 'journal.md'), '# journal\n');
+    writeFileSync(join(desks, s.id, 'orders.json'), JSON.stringify({ asOf: '2026-12-23', decisions: [{ symbol: 'ISWD', action: 'buy', usd: 2000, reason: 'r', wrongIf: 'w', horizon: '5d' }] }));
+  }
+  const bar = [{ date: '2026-12-23', price: 100, adjClose: 100 }];
+  const logs = [];
+  const run = (dry) =>
+    runPaper({
+      api: { screener: async () => ({ rows: [] }), rates: async () => ({ rates: { USD: 1 } }), historyBatch: async (xs) => Object.fromEntries(xs.map((x) => [x, { currency: 'USD', history: bar }])) },
+      pf: { research: async () => [] },
+      pi,
+      date: '2026-12-23',
+      dry,
+      log: (m) => logs.push(m),
+      saveInsight: async () => ({ id: 'x' }),
+      insightId: 'x',
+      excludedIndustry: /bank/i,
+      tradersDir: desks
+    });
+  await run(true);
+  assert.ok(existsSync(join(desks, 'claude-news', 'orders.json')), 'a dry run moves nothing');
+  assert.equal(JSON.parse(read(state, 'claude-news.json')).cash, 123);
+  await run(false);
+  for (const s of traders) {
+    assert.equal(JSON.parse(read(state, `${s.id}.v${s.version - 1}.json`)).cash, 123, 'old record kept');
+    const p = JSON.parse(read(state, `${s.id}.json`));
+    assert.deepEqual([p.version, p.cash, p.pending], [s.version, 30000, null]);
+    assert.equal(existsSync(join(desks, s.id, 'orders.json')), false);
+    assert.deepEqual(readdirSync(join(desks, s.id, 'done')), ['previous-version-2026-12-23.json']);
+    assert.match(read(desks, s.id, 'journal.md'), new RegExp(`new record \\(version ${s.version}\\)`));
+    assert.equal(JSON.parse(read(desks, s.id, 'brief.json')).portfolio.cash, 30000);
+  }
+  assert.ok(!logs.some((l) => /rules text changed/.test(l) && /claude-/.test(l)));
+});
