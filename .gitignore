@@ -40,6 +40,10 @@ CLAUDE.local.md
 # MCP server credentials (PocketBase login, E2EE PIN, backend write token).
 mcp/.env
 mcp/.auth.json
+# ...and copies of them made on the server.
+mcp/.env.bak*
+mcp/.auth.json.bak*
+mcp/.backtest-cache/
 
 # Private investment plan, decisions and reviews. The repo is public:
 # this folder must never be committed.

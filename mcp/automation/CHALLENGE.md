@@ -24,6 +24,12 @@ The prompt names the reviews to read.
    - Which assumption does the range lean on most, and what is the evidence?
    - Is the range honest? A narrow one where the methods disagree is not.
 
+A **fund** in the list has no fact sheet: use `get_fund_facts` with no
+arguments and read `FUNDS.md` for what the review should cover. Work out the
+return to expect yourself first. The usual errors are a low P/E that rests on
+record profits, a tax left out, and near-twins both kept. Its range is a
+return a year, as fractions.
+
 ## Record
 
 `record_second_read` for each:

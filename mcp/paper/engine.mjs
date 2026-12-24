@@ -14,19 +14,23 @@ export const START_USD = 30000;
 
 /* ------------------------------------------------------------- the market */
 
+// London-listed funds the app knows without a suffix: London commissions.
+const LSE_FUNDS = new Set(['ISWD', 'ISDE', 'ISDU', 'IGDA']);
+
 /** Market of a symbol, from its suffix and currency. */
 export function marketOf(symbol, currency) {
   const s = String(symbol).toUpperCase();
   if (String(currency).toUpperCase() === 'PKR') return 'psx';
   const m = s.match(/\.([A-Z]+)$/);
   const sfx = m ? m[1] : '';
+  if (LSE_FUNDS.has(s)) return 'uk';
   if (!sfx || sfx === 'US') return 'us';
   return { L: 'uk', HK: 'hk', T: 'jp', SI: 'sg', TO: 'ca', AX: 'au' }[sfx] || 'eu';
 }
 
 export const lotSize = (symbol) => (/\.(T|SI)$/i.test(symbol) ? 100 : 1);
 
-const FUNDS = new Set(['ISWD', 'ISDE', 'ISDU', 'IGDA', 'MZNPETF', 'HSKD.L', 'RMAU.L', 'ACWI', 'SPUS', 'HLAL', 'UMMA']);
+const FUNDS = new Set(['ISWD', 'ISDE', 'ISDU', 'IGDA', 'MZNPETF', 'HSKD.L', 'RMAU.L', 'ACWI', 'SPUS', 'HLAL', 'UMMA', 'SPTE', 'HIJP.L', 'HIEU.L', 'HIEM.L']);
 export const isFund = (symbol) => FUNDS.has(String(symbol).toUpperCase());
 
 /**
@@ -79,7 +83,7 @@ export function tradeCost({ symbol, currency, value, shares, side, liquidity }) 
   let half = liq >= 100e6 ? 0.0002 : liq >= 20e6 ? 0.0005 : liq >= 5e6 ? 0.001 : liq >= 1e6 ? 0.0025 : 0.005;
   if (isFund(symbol)) half = Math.max(half, 0.001);
   if (mkt === 'psx') half = Math.max(half, 0.002);
-  const fx = mkt === 'us' || mkt === 'psx' ? 0 : 0.0003 * v;
+  const fx = mkt === 'us' || mkt === 'psx' || isFund(symbol) ? 0 : 0.0003 * v; // the funds trade in dollars
   const spread = half * v;
   return { commission, stamp, spread, fx, total: commission + stamp + spread + fx };
 }

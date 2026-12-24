@@ -26,9 +26,13 @@ other is your job. You review nothing in depth here and buy nothing.
    at a fair price with estimates rising, a cheap company whose profit is
    steady, a strong business the price has left behind. Say in one line what
    each was looking for.
-4. Choose. While the list has fewer than 40 stocks, queue up to 18 names;
-   once it is full, up to 8, each better than something already on it. Fewer
-   is fine. `get_fact_sheet` (up to 6 at once) settles close calls.
+4. Choose. There are two sets of places, filled apart: up to 40 for the rest
+   of the world and up to 12 for Pakistan (`places` in `get_shortlist`). While
+   either has room, queue up to 18 names, up to 5 of them Pakistani; once both
+   are full, up to 8, each better than something already there. Fewer is fine.
+   **The Pakistani places are a limit, not a target:** queue one only if you
+   can say why it could beat the Meezan Pakistan ETF. No other country has
+   places set aside; Japanese, Hong Kong and European stocks compete on merit. `get_fact_sheet` (up to 6 at once) settles close calls.
 5. `edit_review_queue` with `add` (source `skim`, or `rotation` for a rotation
    name) and `skimDone: true`. The reason names the figures that made you
    choose it and the first thing the review should check.
@@ -51,6 +55,9 @@ other is your job. You review nothing in depth here and buy nothing.
 - Pakistani stocks have fewer figures and a discount rate of about 17%, so
   their DCF moves a lot on small changes. Lean on profit yield, dividends and
   balance sheets there.
+- Few Hong Kong companies get this far: of 100 in the data, only about 17
+  pass the Shariah and business checks. They are the way into China, so read
+  those lines properly, on their merits.
 - Spread the picks: across sectors and countries, and across the reasons for
   picking them. Forty versions of the same bet is one bet.
 

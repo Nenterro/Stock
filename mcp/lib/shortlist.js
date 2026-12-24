@@ -1,6 +1,7 @@
 /**
- * The shortlist: about 40 stocks, each with full data, every valuation side
- * by side and a written review, ready for when money comes in.
+ * The shortlist: up to 40 stocks from the rest of the world, up to 12 from
+ * Pakistan and up to 10 funds (places.js), each with full data and a written
+ * review, ready for when money comes in. The funds are in funds.js.
  *
  * No review ends in buy, hold or avoid. What to do is decided once, when the
  * user has money to invest, across the whole list, the holdings and the funds
@@ -11,21 +12,25 @@
  *                         strengths, risks, wrongIf, confidence, insightId,
  *                         reviewedAt, nextReview, atReview, secondRead,
  *                         facts (refreshed nightly), history }
- *   review_queue/*      { items: [{ symbol, source, reason, addedAt }] }
+ *   review_queue/*      { items: [{ symbol, source, reason, addedAt, fund? }] }
  *   finder/*            { seen: { SYMBOL: date }, lastSkim, passed, checked, failed }
  *   plan/*              { entries: [{ id, kind, text, reason, reviewOn, symbols }] }
- *   control/<date>      { shortlist, oldScore }: what each way of choosing
- *                         held that week, recorded before the outcome
+ *   fund/<SYMBOL>       see funds.js
+ *   control/<date>      { world, pk, oldWorld, oldPk, funds }: what the
+ *                         shortlist and the old score each held that week,
+ *                         recorded before the outcome
  *
  * `createShortlist` takes its data sources, so tests run it on fixed rows.
  */
 import { findStocks, failedChecks, familyRanks, strengths, skimLine, SKIM_HEADER, LISTS } from '../../src/utils/models/finder.js';
 import { buildPeers, valueEachWay } from '../../src/utils/models/valuations.js';
+import { PLACES, FUNDS, poolOf } from '../../src/utils/models/places.js';
 import { tradeCost, lotSize } from '../paper/engine.mjs';
+import { createFunds, usdPoints, pastRisk } from './funds.js';
 
-export const LIST_SIZE = 40;
+const POOL = { world: 'places for stocks outside Pakistan', pk: 'places for Pakistani stocks' };
 /** Queue order: what the user asked for first, rotation names last. */
-export const SOURCES = ['user', 'holding', 'event', 'due', 'skim', 'rotation'];
+export const SOURCES = ['user', 'holding', 'event', 'due', 'skim', 'rotation', 'fund'];
 export const PLAN_KINDS = ['save up', 'wait for', 'bigger shift', 'other'];
 const REVIEW_DAYS = 91;
 const PASSED_DAYS = 180;
@@ -51,10 +56,13 @@ export function latestPeriod(f) {
   return all.sort().at(-1) || null;
 }
 
+/** Shares in the smallest purchase. Hong Kong companies each set their own, so without one on file it is unknown. */
+const lotOf = (symbol, onFile) => onFile || (/\.HK$/i.test(symbol) ? null : lotSize(symbol));
+
 /** Everything known about one stock in one record. */
-export function factSheet(row, { peers, ranks, history, quote, period, today }) {
+export function factSheet(row, { peers, ranks, history, quote, period, today, lot: onFile }) {
   const v = valueEachWay(row, { peers, history });
-  const lot = lotSize(row.symbol);
+  const lot = lotOf(row.symbol, onFile);
   const usd = num(quote?.usd);
   const s = strengths(ranks || {});
   return {
@@ -70,7 +78,7 @@ export function factSheet(row, { peers, ranks, history, quote, period, today }) 
     price: row.price,
     priceUsd: usd,
     lot,
-    smallestBuyUsd: usd ? usd * lot : null,
+    smallestBuyUsd: usd && lot ? usd * lot : null,
     type: v?.type || null,
     methods: v?.methods || [],
     range: v?.range || null,
@@ -216,7 +224,8 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       const had = items.find((q) => q.symbol === symbol);
       if (had && SOURCES.indexOf(had.source) <= SOURCES.indexOf(source)) continue;
       items = items.filter((q) => q.symbol !== symbol);
-      items.push({ symbol, source, reason: a.reason || '', addedAt: today() });
+      const fund = a.fund || had?.fund || FUNDS.some((f) => f.symbol === symbol);
+      items.push({ symbol, source, reason: a.reason || '', addedAt: today(), ...(fund && { fund: true }) });
       added.push(symbol);
     }
     let seen;
@@ -251,12 +260,13 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
   }
 
   /** Fact sheets for several stocks. `deep` adds each one's own past P/E. */
-  async function factsFor(symbols, { deep = true, rows } = {}) {
+  async function factsFor(symbols, { deep = true, rows, lots } = {}) {
     const all = rows || (await universe());
     const by = new Map(all.map((r) => [up(r.symbol), r]));
     const want = [...new Set(symbols.map(up))].filter((s) => by.has(s));
     if (!want.length) return new Map();
     const peers = buildPeers(all);
+    const onFile = lots || Object.fromEntries((await entries()).map((e) => [e.symbol, e.lot]));
     const pass = all.filter((r) => !failedChecks(r, { today: today() }).length);
     const pool = [...new Set([...pass, ...want.map((s) => by.get(s))])];
     const ranks = familyRanks(pool);
@@ -269,7 +279,7 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       want.map((s) => {
         const f = fund?.[s];
         const history = hist?.[s]?.history?.length && f?.annual?.length ? { annual: f.annual, prices: hist[s].history } : null;
-        return [s, factSheet(by.get(s), { peers, ranks: ranks.get(by.get(s).symbol), history, quote: quotes[s], period: latestPeriod(f), today: today() })];
+        return [s, factSheet(by.get(s), { peers, ranks: ranks.get(by.get(s).symbol), history, quote: quotes[s], period: latestPeriod(f), today: today(), lot: onFile[s] })];
       })
     );
   }
@@ -277,12 +287,16 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
   /* --------------------------------------------------------------- reviews */
 
   /**
-   * Save a review. `list: true` puts the stock on the shortlist; when that is
-   * full, `replaces` names the one that makes room.
+   * Save a review. `list: true` puts the stock on the shortlist; when its
+   * pool (Pakistan or the rest of the world) is full, `replaces` names the one
+   * in that pool that makes room.
    */
   async function saveReview(a) {
     const symbol = up(a.symbol);
-    const facts = (await factsFor([symbol])).get(symbol);
+    const before = (await entries()).find((e) => e.symbol === symbol);
+    const lot = a.lot || before?.lot || null;
+    if (/\.HK$/.test(symbol) && !lot) throw new Error('Hong Kong companies set their own lot size: give the shares per board lot in `lot`.');
+    const facts = (await factsFor([symbol], { lots: { [symbol]: lot } })).get(symbol);
     if (!facts) throw new Error(`${symbol} is not in the screener, so its figures can't be checked.`);
     if (!(a.low > 0 && a.high > a.low)) throw new Error('Give a value range: low above zero and high above low, per share in the listing currency.');
     if (Object.keys(a.figures || {}).length < 5) throw new Error(`Quote at least 5 figures in \`figures\` so they can be checked. Names: price, ${METRICS.join(', ')}.`);
@@ -295,10 +309,11 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
 
     const all = await entries();
     const old = all.find((e) => e.symbol === symbol);
-    const listed = all.filter((e) => e.status === 'listed' && e.symbol !== symbol);
+    const pool = poolOf(facts);
+    const listed = all.filter((e) => e.status === 'listed' && e.symbol !== symbol && poolOf(e.facts) === pool);
     const out = a.replaces ? listed.find((e) => e.symbol === up(a.replaces)) : null;
-    if (a.replaces && !out) throw new Error(`${up(a.replaces)} is not on the shortlist.`);
-    if (a.list && listed.length >= LIST_SIZE && !out) throw new Error(`The shortlist is full (${LIST_SIZE}). Name the weakest one in \`replaces\`, or save with list: false.`);
+    if (a.replaces && !out) throw new Error(`${up(a.replaces)} is not among the ${POOL[pool]}.`);
+    if (a.list && listed.length >= PLACES[pool] && !out) throw new Error(`The ${PLACES[pool]} ${POOL[pool]} are full. Name the weakest one in \`replaces\`, or save with list: false.`);
     if (out && !a.replaceReason) throw new Error('Say in replaceReason why the new stock is better than the one it replaces.');
 
     const insight = {
@@ -317,6 +332,7 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
     const note = `${old ? 'Reviewed again' : 'Reviewed'}: value ${a.low} to ${a.high} ${facts.currency}${a.whatChanged ? `. ${a.whatChanged}` : ''}`;
     await save('shortlist', symbol, {
       status,
+      ...(lot && { lot }),
       low: a.low,
       high: a.high,
       rangeNote: a.rangeNote || null,
@@ -336,39 +352,50 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
     });
     if (out) await drop(out.symbol, `Replaced by ${symbol}: ${a.replaceReason}`);
     await editQueue({ remove: [symbol] });
-    return { symbol, status, insightId: saved.id, onList: listed.length - (out ? 1 : 0) + (a.list ? 1 : 0), replaced: out?.symbol || null };
+    return { symbol, status, insightId: saved.id, pool, onList: listed.length - (out ? 1 : 0) + (a.list ? 1 : 0), replaced: out?.symbol || null };
+  }
+
+  /** The record of a reviewed stock or fund, and which kind it is. */
+  async function reviewed(symbol) {
+    for (const [kind, list] of [['shortlist', entries], ['fund', funds.entries]]) {
+      const e = (await list()).find((x) => x.symbol === up(symbol));
+      if (e) return { kind, e };
+    }
+    throw new Error(`${up(symbol)} has no review.`);
   }
 
   async function drop(symbol, reason) {
-    const e = (await entries()).find((x) => x.symbol === up(symbol));
-    if (!e) throw new Error(`${up(symbol)} has no review.`);
+    const { kind, e } = await reviewed(symbol);
     const { id, symbol: s, updatedAt, ...data } = e;
-    await save('shortlist', s, { ...data, status: 'dropped', history: [...(data.history || []), { at: today(), note: reason }].slice(-20) });
+    await save(kind, s, { ...data, status: 'dropped', history: [...(data.history || []), { at: today(), note: reason }].slice(-20) });
     return { dropped: s };
   }
 
   /** The independent second read: agrees, or corrects the range or the risks. */
   async function secondRead({ symbol, result, note, low, high, addRisks = [] }) {
-    const e = (await entries()).find((x) => x.symbol === up(symbol));
-    if (!e) throw new Error(`${up(symbol)} has no review.`);
+    const { kind, e } = await reviewed(symbol);
     const { id, symbol: s, updatedAt, ...data } = e;
     const next = { ...data, secondRead: { at: today(), result, note } };
     if (result === 'changed') {
       if (low != null || high != null) {
         next.low = low ?? data.low;
         next.high = high ?? data.high;
-        if (!(next.low > 0 && next.high > next.low)) throw new Error('The corrected range needs low above zero and high above low.');
+        if (!(next.high > next.low && (kind === 'fund' || next.low > 0))) throw new Error('The corrected range needs high above low, and for a stock low above zero.');
+        if (kind === 'fund' && !(next.low > -0.2 && next.high < 0.5)) throw new Error('A fund’s range is its expected return a year as fractions, e.g. 0.03 to 0.09.');
       }
       next.risks = [...(data.risks || []), ...addRisks];
     }
     if (result === 'unsound') next.status = 'passed';
     next.history = [...(data.history || []), { at: today(), note: `Second read: ${result}. ${note}` }].slice(-20);
-    await save('shortlist', s, next);
-    if (result === 'unsound') await editQueue({ add: [{ symbol: s, source: 'event', reason: `Second read found the review unsound: ${note}` }] });
+    await save(kind, s, next);
+    if (result === 'unsound') await editQueue({ add: [{ symbol: s, source: 'event', fund: kind === 'fund', reason: `Second read found the review unsound: ${note}` }] });
     return { symbol: s, result, status: next.status };
   }
 
-  const needSecondRead = async () => (await entries()).filter((e) => e.status === 'listed' && !e.secondRead).map((e) => e.symbol);
+  /** Stocks first: there are more of them, and funds rest on fewer judgements. */
+  const needSecondRead = async () => [...(await entries()), ...(await funds.entries())].filter((e) => e.status === 'listed' && !e.secondRead).map((e) => e.symbol);
+
+  const funds = createFunds({ api, pf, store, today, records, save, editQueue, quotesUsd, wrongFigures });
 
   /* ------------------------------------------------------------------ plan */
 
@@ -416,8 +443,14 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       await save('shortlist', symbol, { ...data, facts: f });
     }
     for (const s of heldStocks) if (!all.some((e) => e.symbol === s)) add.push({ symbol: s, source: 'holding', reason: 'You own it and it has no review yet' });
+    // A fund source that fails must not cost the stocks their refresh.
+    try {
+      add.push(...(await funds.refresh()));
+    } catch (e) {
+      problems.push(`funds not refreshed: ${e.message}`);
+    }
     const queue = await editQueue({ add });
-    const control = await recordControl(rows, all.filter((e) => e.status === 'listed').map((e) => e.symbol));
+    const control = await recordControl(rows, all.filter((e) => e.status === 'listed'));
     return { refreshed: facts.size, queued: queue.added, waiting: queue.waiting, problems, control };
   }
 
@@ -425,12 +458,16 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
   async function recordControl(rows, listed) {
     const last = (await records('control')).map((r) => r.symbol).sort().at(-1);
     if (last && daysBetween(last, today()) < 7) return null;
-    const oldScore = rows
-      .filter((r) => num(r.score) != null && !failedChecks(r, { today: today() }).length)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, LIST_SIZE)
-      .map((r) => up(r.symbol));
-    await save('control', today(), { shortlist: listed, oldScore });
+    const scored = rows.filter((r) => num(r.score) != null && !failedChecks(r, { today: today() }).length).sort((a, b) => b.score - a.score);
+    const top = (pool) => scored.filter((r) => poolOf(r) === pool).slice(0, PLACES[pool]).map((r) => up(r.symbol));
+    const ours = (pool) => listed.filter((e) => poolOf(e.facts) === pool).map((e) => e.symbol);
+    await save('control', today(), {
+      world: ours('world'),
+      pk: ours('pk'),
+      oldWorld: top('world'),
+      oldPk: top('pk'),
+      funds: (await funds.entries()).filter((e) => e.status === 'listed').map((e) => e.symbol)
+    });
     return today();
   }
 
@@ -439,7 +476,11 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
   async function overview() {
     const all = await entries();
     const listed = all.filter((e) => e.status === 'listed').sort((a, b) => gapToMiddle(b) - gapToMiddle(a));
+    const count = (pool) => listed.filter((e) => poolOf(e.facts) === pool).length;
+    const fundList = (await funds.entries()).filter((e) => e.status === 'listed');
     return {
+      places: { world: `${count('world')} of ${PLACES.world}`, pakistan: `${count('pk')} of ${PLACES.pk}`, funds: `${fundList.length} of ${PLACES.funds}` },
+      funds: fundList,
       listed,
       passed: all.filter((e) => e.status === 'passed'),
       queue: await queueItems(),
@@ -452,6 +493,7 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
   async function decisionBrief({ amount = 0 } = {}) {
     const o = await overview();
     const pos = await pf.positions({ currency: 'USD' });
+    const fundRows = await funds.compare().catch(() => null);
     const value = pos.holdings.reduce((s, h) => s + (h.marketValue || 0), 0);
     const after = value + amount;
     const warnings = [];
@@ -465,11 +507,14 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       if (e.atReview?.latestResults && f.latestResults > e.atReview.latestResults) notes.push('new results since the review');
       if (!e.secondRead) notes.push('no second read yet');
       if (f.failed?.length) notes.push(...f.failed);
+      if (!f.lot) notes.push('lot size unknown, so the smallest purchase is too');
       const cost = min ? tradeCost({ symbol: e.symbol, currency: f.currency, value: Math.max(min, Math.min(after * 0.05, Math.max(amount, min))), shares: 1, side: 'buy', liquidity: liquidityUsd(f, pos.fxRate) }) : null;
       return {
         symbol: e.symbol,
         name: f.name,
         market: f.market,
+        pool: poolOf(f),
+        fundsToBeat: fundRows ? funds.toBeat(f.region, fundRows) : null,
         industry: f.industry,
         type: f.type,
         price: f.price,
@@ -496,7 +541,9 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       };
     });
     const stale = list.filter((x) => x.notes.length).length;
-    if (list.length < LIST_SIZE) warnings.push(`${list.length} of ${LIST_SIZE} places on the shortlist are filled, so the best choice may not have been reviewed yet.`);
+    if (list.length < PLACES.world + PLACES.pk) warnings.push(`Places filled: ${o.places.world} for the rest of the world, ${o.places.pakistan} for Pakistan. While they fill, the best choice may not have been reviewed yet.`);
+    if (!fundRows) warnings.push('The funds could not be compared; read get_fund_facts before deciding.');
+    else if (fundRows.some((x) => !x.reviewed)) warnings.push(`Funds without a review yet: ${fundRows.filter((x) => !x.reviewed).map((x) => x.symbol).join(', ')}. Their figures are the model’s alone.`);
     if (stale) warnings.push(`${stale} shortlisted stocks have something to check first (see notes).`);
     const due = o.plan.filter((p) => p.reviewOn && p.reviewOn <= today());
     if (due.length) warnings.push(`Plan entries due for another look: ${due.map((p) => p.text).join('; ')}`);
@@ -511,8 +558,9 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
         weight: value > 0 ? h.marketValue / value : null,
         gainUsd: h.unrealized,
         currency: h.nativeCurrency,
-        onShortlist: o.listed.some((e) => e.symbol === up(h.ticker))
+        onShortlist: [...o.listed, ...o.funds].some((e) => e.symbol === up(h.ticker))
       })),
+      funds: fundRows,
       shortlist: list,
       plan: o.plan,
       waitingForReview: o.queue.length,
@@ -531,6 +579,7 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
     const rows = new Map();
     await Promise.all(symbols.map(async (s) => rows.set(s, await api.screenerRow(s).catch(() => null))));
     const quotes = await quotesUsd(symbols, rows);
+    const lots = Object.fromEntries((await entries()).map((e) => [e.symbol, e.lot]));
     const trades = [];
     const problems = [];
     const cash = { USD: newMoney, PKR: newMoneyPkr };
@@ -541,7 +590,8 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       const px = quotes[symbol]?.usd ?? (h?.shares > 0 ? h.marketValue / h.shares : null);
       if (!(px > 0)) return problems.push(`${symbol}: no price`);
       const pkr = up(h?.nativeCurrency || quotes[symbol]?.currency) === 'PKR';
-      const lot = lotSize(symbol);
+      const lot = lotOf(symbol, lots[symbol]);
+      if (!lot) return problems.push(`${symbol}: its lot size isn't on file; look it up on the exchange's page and save it with the review`);
       let shares = side === 'sell' && x.all ? h?.shares || 0 : Math.floor((x.usd || 0) / px / lot + 1e-9) * lot;
       if (side === 'sell') {
         if (!h) return problems.push(`${symbol}: not held`);
@@ -576,6 +626,11 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
     const moved = trades.filter((t) => t.side === 'sell').reduce((a, t) => a + t.valueUsd, 0);
     // The cost of a switch is every sale plus buying the same amount back elsewhere.
     const bought = trades.filter((t) => t.side === 'buy').reduce((a, t) => a + t.valueUsd, 0);
+    const now = Object.fromEntries([...held].map(([s, h]) => [s, h.marketValue || 0]).filter(([, v]) => v > 0));
+    const then = Object.fromEntries([...value].filter(([, v]) => v > 1));
+    const names = [...new Set([...Object.keys(now), ...Object.keys(then)])];
+    const [hist, fx] = await Promise.all([api.historyBatch(names, '5y').catch(() => ({})), Promise.resolve(api.fxSeries?.()).catch(() => null)]);
+    const points = Object.fromEntries(names.map((s) => [s, usdPoints(hist?.[s], fx)]));
     const switchCost = moved > 0 ? trades.reduce((a, t) => a + (t.side === 'sell' ? t.costUsd : t.costUsd * Math.min(1, moved / (bought || 1))), 0) : null;
     return {
       trades,
@@ -585,13 +640,26 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
       gainRealisedUsd: trades.reduce((a, t) => a + (t.gainRealisedUsd || 0), 0),
       leftUsd: cash.USD,
       leftPkrInUsd: cash.PKR,
+      // Both over the same past months, so the difference is what spreading out would have done.
+      pastRisk: riskOf(now, then, points),
       weightsAfter: Object.fromEntries([...value].filter(([, v]) => v > 1).sort((a, b) => b[1] - a[1]).map(([s, v]) => [s, v / total])),
       problems,
       taxNote: moved > 0 ? 'Tax on the gain is not included. PSX gains are taxed in Pakistan, and the treatment of foreign gains is unconfirmed: count it before calling a sale worthwhile.' : null
     };
   }
 
-  return { universe, entries, find, skimText, editQueue, queueItems, factsFor, saveReview, drop, secondRead, needSecondRead, setPlan, refresh, overview, decisionBrief, priceMoves };
+  return { funds, universe, entries, find, skimText, editQueue, queueItems, factsFor, saveReview, drop, secondRead, needSecondRead, setPlan, refresh, overview, decisionBrief, priceMoves };
+}
+
+/** Past ups and downs before and after a set of trades, on months both have. */
+function riskOf(now, then, points) {
+  const both = [...new Set([...Object.keys(now), ...Object.keys(then)])].filter((s) => new Set((points[s] || []).map((p) => p.date.slice(0, 7))).size >= 25);
+  if (!both.length) return null;
+  const start = both.map((s) => points[s][0].date).sort().at(-1);
+  const cut = Object.fromEntries(both.map((s) => [s, points[s].filter((p) => p.date >= start)]));
+  const before = pastRisk(now, cut);
+  const after = pastRisk(then, cut);
+  return before && after ? { months: after.months, before: { volatility: before.volatility, worstFall: before.worstFall }, after: { volatility: after.volatility, worstFall: after.worstFall }, leftOut: [...new Set([...before.left, ...after.left])] } : null;
 }
 
 /** Average daily trading in USD (PSX rows are in rupees). */

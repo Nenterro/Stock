@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { valueEachWay, buildPeers, companyType, excessReturn, twoStage, ownPastPE, forwardPE, METHOD_LABEL } from '../src/utils/models/valuations.js';
 import { failedChecks, familyRanks, findStocks, skimLine, SKIM_HEADER, PAIRS, LISTS } from '../src/utils/models/finder.js';
-import { createShortlist, wrongFigures, changedSince, latestPeriod, LIST_SIZE } from '../mcp/lib/shortlist.js';
+import { createShortlist, wrongFigures, changedSince, latestPeriod } from '../mcp/lib/shortlist.js';
+import { trackRecord, pastRisk, overlap, expectedFor, usdPoints } from '../mcp/lib/funds.js';
+import { PLACES, FUNDS, groupsFor } from '../src/utils/models/places.js';
+import { tradeCost } from '../mcp/paper/engine.mjs';
 import { checkRuns, MAX_GAP } from '../mcp/automation/health.mjs';
 
 const TODAY = '2026-12-24';
@@ -170,7 +173,18 @@ test('rotation shows names not looked at for longest, and leaves out excluded on
 
 /* ------------------------------------------------------- the records */
 
-function setup({ holdings = [], rows = universe, research = [], quotes, fundamentals = {} } = {}) {
+const est = (low, base, high) => ({ low: { usd: low }, base: { usd: base }, high: { usd: high } });
+const MODEL = {
+  assumptions: { inflation: { USD: 0.025 } },
+  markets: [{ key: 'europe', name: 'Europe', expected: est(0.05, 0.085, 0.095) }],
+  funds: [
+    { symbol: 'ISWD', pe: 22, expected: est(0.03, 0.07, 0.09) },
+    { symbol: 'MZNPETF', expected: est(0.03, 0.1, 0.12) },
+    { symbol: 'SPTE', pe: 25, expected: est(0.02, 0.05, 0.06) },
+    { symbol: 'RMAU.L', assetClass: 'gold', expected: est(0, 0.03, 0.05) }
+  ]
+};
+function setup({ holdings = [], rows = universe, research = [], quotes, fundamentals = {}, histories = {}, compositions = {} } = {}) {
   let today = TODAY;
   let id = 0;
   const db = { r: research.map((x) => ({ id: `r${++id}`, ...x })), i: [] };
@@ -197,7 +211,10 @@ function setup({ holdings = [], rows = universe, research = [], quotes, fundamen
     quotes: async (list) => Object.fromEntries(list.map((s) => [s, quotes?.[s] || { price: 100, currency: 'USD' }])),
     rates: async () => ({ rates: { PKR: 280 } }),
     fundamentalsBatch: async (list) => Object.fromEntries(list.map((s) => [s, fundamentals[s] || { quarterly: [{ period: '2026-09-30' }], annual: [] }])),
-    historyBatch: async () => ({})
+    historyBatch: async (list) => Object.fromEntries(list.filter((s) => histories[s]).map((s) => [s, histories[s]])),
+    holdingsBatch: async (list) => Object.fromEntries(list.filter((s) => compositions[s]).map((s) => [s, compositions[s]])),
+    fxSeries: async () => ({ '2020-01-01': 200, '2026-06-01': 280 }),
+    expectedReturns: async () => MODEL
   };
   return { sl: createShortlist({ api, pf, store, today: () => today }), db, calls, setToday: (d) => (today = d), fundamentals };
 }
@@ -243,13 +260,13 @@ test('a stock that fails the Shariah checks can be reviewed but not listed', asy
 
 test('a full list makes room only by naming the weakest', async () => {
   const ok = universe.filter((r) => !failedChecks(r, { today: TODAY }).length);
-  const research = ok.slice(0, LIST_SIZE).map((r) => ({ kind: 'shortlist', symbol: r.symbol, data: { status: 'listed', low: 90, high: 120, risks: [] } }));
+  const research = ok.slice(0, PLACES.world).map((r) => ({ kind: 'shortlist', symbol: r.symbol, data: { status: 'listed', low: 90, high: 120, risks: [], facts: { region: 'us' } } }));
   const { sl, db } = setup({ research });
-  const next = ok[LIST_SIZE].symbol;
+  const next = ok[PLACES.world].symbol;
   await assert.rejects(sl.saveReview(review(next)), /full/);
   await assert.rejects(sl.saveReview(review(next, { replaces: ok[0].symbol })), /replaceReason/);
   const r = await sl.saveReview(review(next, { replaces: ok[0].symbol, replaceReason: 'Better in every way' }));
-  assert.equal(r.onList, LIST_SIZE);
+  assert.equal(r.onList, PLACES.world);
   assert.equal(get(db, 'shortlist', ok[0].symbol).status, 'dropped');
 });
 
@@ -284,10 +301,11 @@ test('nightly: new results, large moves and due dates queue a review; holdings g
   const { sl, db, setToday } = setup({ holdings: [{ ticker: 'S9', marketValue: 500 }, { ticker: 'ISWD', marketValue: 900 }], fundamentals });
   await sl.saveReview(review('S7'));
   let r = await sl.refresh();
-  assert.deepEqual(r.queued, ['S9'], 'an unreviewed holding, never a fund');
+  assert.deepEqual(r.queued, ['S9', ...FUNDS.map((f) => f.symbol)], 'an unreviewed holding, and every fund candidate');
+  assert.ok(get(db, 'review_queue').items.filter((q) => q.fund).every((q) => q.source === 'fund'));
   assert.equal(r.control, TODAY);
-  assert.equal(get(db, 'control', TODAY).oldScore.length, LIST_SIZE);
-  assert.deepEqual(get(db, 'control', TODAY).shortlist, ['S7']);
+  assert.equal(get(db, 'control', TODAY).oldWorld.length, PLACES.world);
+  assert.deepEqual(get(db, 'control', TODAY).world, ['S7']);
   fundamentals.S7 = { quarterly: [{ period: '2026-12-31' }] };
   setToday('2027-01-01');
   universe.forEach((x) => (x.priceAsOf = '2026-12-31'));
@@ -333,7 +351,7 @@ test('the decision brief shows the smallest buy, the share it would be, and what
   assert.equal(s.withinThisMoney, false);
   assert.ok(s.notes.includes('no second read yet'));
   assert.ok(b.warnings.some((w) => w.includes('Save for 100 shares')));
-  assert.ok(b.warnings.some((w) => w.startsWith('1 of 40')));
+  assert.ok(b.warnings.some((w) => w.includes('1 of 40') && w.includes('0 of 12')));
 });
 
 test('price_moves: lots, costs, realised gains, and rupees that stay rupees', async () => {
@@ -362,6 +380,136 @@ test('wrongFigures allows rounding, not invention', () => {
   assert.deepEqual(wrongFigures({ price: 100, peTTM: 20, roe: 0.44, epsRevision90d: 0 }, facts), []);
   assert.equal(wrongFigures({ peTTM: 24, evToEbitda: 5 }, facts).length, 2);
   assert.equal(latestPeriod({ quarterly: [{ period: '2026-06-30' }, { period: '2026-09-30' }], annual: [{ period: '2025' }] }), '2026-09-30');
+});
+
+/* ------------------------------------------- Pakistan's places and funds */
+
+const pkRow = (i, over = {}) => row(i, { symbol: `P${i}`, region: 'pk', market: 'PSX', currency: 'PKR', isShariah: true, avgValueTraded20d: 5e7, marketCap: 1e10, marketCapUsd: 4e7 + i, ...over });
+
+test('Pakistan and the rest of the world fill their places apart', async () => {
+  const pk = Array.from({ length: 13 }, (_, i) => pkRow(i));
+  const listed = (r) => ({ kind: 'shortlist', symbol: r.symbol, data: { status: 'listed', low: 90, high: 120, risks: [], facts: { region: r.region } } });
+  const { sl, db } = setup({ rows: [...universe, ...pk], research: [...universe.slice(0, 3), ...pk.slice(0, PLACES.pk)].map(listed) });
+  const a = review('P12', { figures: { price: 100, peTTM: pk[12].peTTM, roe: pk[12].roe, forwardPE: pk[12].forwardPE, fcfYield: pk[12].fcfYield } });
+  await assert.rejects(sl.saveReview(a), /12 places for Pakistani stocks are full/);
+  await assert.rejects(sl.saveReview({ ...a, replaces: 'S1', replaceReason: 'x' }), /not among the places for Pakistani stocks/);
+  assert.equal((await sl.saveReview({ ...a, replaces: 'P0', replaceReason: 'Stronger' })).onList, PLACES.pk);
+  const w = await sl.saveReview(review('S7'));
+  assert.equal(w.onList, 4, 'a full Pakistani set leaves room for the rest of the world');
+  assert.deepEqual((await sl.overview()).places, { world: '4 of 40', pakistan: '12 of 12', funds: '0 of 10' });
+  await sl.refresh();
+  const c = get(db, 'control', TODAY);
+  assert.equal(c.pk.length, 12);
+  assert.ok(c.oldPk.every((s) => s.startsWith('P')) && c.oldWorld.every((s) => s.startsWith('S')));
+});
+
+test('a Hong Kong review needs its lot size, and the smallest purchase follows it', async () => {
+  const hk = row(3, { symbol: '0941.HK', region: 'hk', currency: 'HKD' });
+  const { sl } = setup({ rows: [...universe, hk], quotes: { '0941.HK': { price: 10, currency: 'USD' } } });
+  assert.equal((await sl.factsFor(['0941.HK'])).get('0941.HK').smallestBuyUsd, null);
+  assert.match((await sl.priceMoves({ buys: [{ symbol: '0941.HK', usd: 6000 }], newMoney: 6000 })).problems[0], /lot size/);
+  const a = review('0941.HK', { figures: { price: 100, peTTM: hk.peTTM, roe: hk.roe, forwardPE: hk.forwardPE, fcfYield: hk.fcfYield } });
+  await assert.rejects(sl.saveReview(a), /lot/);
+  await sl.saveReview({ ...a, lot: 500 });
+  await sl.refresh();
+  assert.equal((await sl.overview()).listed[0].facts.smallestBuyUsd, 5000, 'the lot survives the nightly refresh');
+  assert.equal((await sl.priceMoves({ buys: [{ symbol: '0941.HK', usd: 6000 }], newMoney: 6000 })).trades[0].shares, 500);
+});
+
+/** Monthly closes: `f(i)` for month i of 60. */
+const monthly = (f, currency = 'USD') => ({ currency, history: Array.from({ length: 61 }, (_, i) => ({ date: new Date(Date.UTC(2021, 11 + i, 23)).toISOString().slice(0, 10), price: f(i) })) });
+const fundData = {
+  ISWD: { valuation: { peTTM: 22, dividendYield: 0.01 }, fund: { expenseRatio: 0.003 }, profile: { isShariah: true } },
+  SPUS: { valuation: { peTTM: 25, dividendYield: 0.006 }, fund: { expenseRatio: 0.0045 }, profile: { isShariah: true } },
+  'RMAU.L': { fund: { expenseRatio: 0.0022 }, profile: { isShariah: true } }
+};
+const fundReview = (symbol, over = {}) => ({ symbol, list: true, low: 0.03, high: 0.08, summary: 'Broad', versus: 'Cheaper than IGDA', shariah: 'MSCI Islamic index', strengths: ['a'], risks: ['b', 'c'], wrongIf: ['d'], confidence: 'medium', figures: { price: 100, expenseRatio: 0.003, pe: 22, expectedReturn: 0.07 }, body: 'x', ...over });
+
+test('a fund review is checked against the data and compared with the others', async () => {
+  const { sl, db } = setup({ fundamentals: fundData });
+  await assert.rejects(sl.funds.saveReview(fundReview('ISWD', { figures: { price: 100, expenseRatio: 0.03, pe: 22, expectedReturn: 0.07 } })), /don't match/);
+  await assert.rejects(sl.funds.saveReview(fundReview('ISWD', { low: 3, high: 8 })), /fractions/);
+  await assert.rejects(sl.funds.saveReview(fundReview('XYZ')), /which market/);
+  await assert.rejects(sl.funds.saveReview(fundReview('RMAU.L', { group: 'other', figures: { price: 100, expenseRatio: 0.0022, expectedReturn: 0.03, dividendTax: 0 } })), /don't match|gold/);
+  const r = await sl.funds.saveReview(fundReview('ISWD'));
+  assert.deepEqual([r.status, r.fundsListed], ['listed', 1]);
+  assert.equal(get(db, 'fund', 'ISWD').nextReview, '2027-06-24');
+  assert.deepEqual(await sl.needSecondRead(), ['ISWD']);
+  await sl.secondRead({ symbol: 'ISWD', result: 'changed', note: 'Profits are at a peak', low: -0.01, high: 0.07 });
+  assert.equal(get(db, 'fund', 'ISWD').low, -0.01);
+  const funds = await sl.funds.compare();
+  assert.equal(funds.length, FUNDS.length, 'unreviewed candidates are shown, marked as such');
+  assert.equal(funds.find((x) => x.symbol === 'ISWD').reviewed, TODAY);
+  await sl.saveReview(review('S7'));
+  const b = await sl.decisionBrief({ amount: 500 });
+  assert.deepEqual(b.shortlist[0].fundsToBeat.map((x) => x.market), ['United States', 'World']);
+  assert.ok(b.warnings.some((w) => w.includes('Funds without a review') && !w.includes('ISWD')));
+  await sl.drop('ISWD', 'A better one took its place');
+  assert.equal(get(db, 'fund', 'ISWD').status, 'dropped');
+});
+
+test('a full set of funds makes room by naming one, and gold has no place', async () => {
+  const research = FUNDS.filter((f) => f.symbol !== 'ISWD').map((f) => ({ kind: 'fund', symbol: f.symbol, data: { status: 'listed', group: f.group, low: 0.02, high: 0.06, risks: [], reviewedAt: TODAY, nextReview: '2027-06-01' } }));
+  const { sl, db } = setup({ research, fundamentals: fundData });
+  assert.equal(research.length, PLACES.funds);
+  await assert.rejects(sl.funds.saveReview(fundReview('ISWD')), /10 fund places are full/);
+  await sl.funds.saveReview(fundReview('ISWD', { replaces: 'HLAL', replaceReason: 'Nearly the same as SPUS and dearer' }));
+  assert.equal(get(db, 'fund', 'HLAL').status, 'dropped');
+  const gold = { group: 'other', figures: { price: 100, expenseRatio: 0.0022, expectedReturn: 0.03, volatility: 0.1 } };
+  const g = setup({ fundamentals: fundData, histories: { 'RMAU.L': monthly((i) => 100 * Math.exp(0.1 / Math.sqrt(12) * (i % 2 ? 0.5 : -0.5))) } });
+  await assert.rejects(g.sl.funds.saveReview(fundReview('RMAU.L', gold)), /gold/);
+});
+
+test('funds are reviewed twice a year, when dear, and when held', async () => {
+  const { sl, db, setToday } = setup({ fundamentals: structuredClone(fundData), holdings: [{ ticker: 'SPTE', marketValue: 100 }, { ticker: 'RMAU.L', marketValue: 100 }] });
+  await sl.funds.saveReview(fundReview('ISWD'));
+  let add = await sl.funds.refresh();
+  assert.ok(add.some((x) => x.symbol === 'SPTE') && !add.some((x) => x.symbol === 'RMAU.L') && !add.some((x) => x.symbol === 'ISWD'));
+  setToday('2027-06-24');
+  add = await sl.funds.refresh();
+  assert.match(add.find((x) => x.symbol === 'ISWD').reason, /Six months/);
+  assert.ok(get(db, 'fund', 'ISWD').facts.metrics.expenseRatio);
+});
+
+test('a missing estimate falls back to the P/E, then to the market, less the fund’s cost', () => {
+  close(expectedFor({ symbol: 'HIJP.L', group: 'japan', pe: 20, ter: 0.003 }, MODEL).base, 1.05 * 1.025 - 1 - 0.003);
+  const eu = expectedFor({ symbol: 'HIEU.L', group: 'europe', pe: null, ter: 0.003 }, MODEL);
+  close(eu.base, 0.082);
+  assert.match(eu.basis, /not only the Shariah part/);
+  assert.equal(expectedFor({ symbol: 'X', group: 'other' }, MODEL).base, null);
+});
+
+test('track record, overlap, and rupee prices turned into dollars', () => {
+  const t = trackRecord(usdPoints(monthly((i) => 100 * 1.01 ** i), {}));
+  close(t.return1y, 1.01 ** 12 - 1, 2e-3);
+  close(t.return5y, 1.01 ** 12 - 1, 2e-3);
+  assert.equal(t.worstFall, 0);
+  const pkr = usdPoints({ currency: 'PKR', history: [{ date: '2026-01-05', price: 200 }, { date: '2026-06-05', price: 280 }] }, { '2020-01-01': 200, '2026-06-01': 280 });
+  assert.deepEqual(pkr.map((p) => p.usd), [1, 1]);
+  close(overlap([{ ticker: 'A', weight: 0.1 }, { ticker: 'B', weight: 0.2 }], [{ ticker: 'b', weight: 0.05 }]), 0.05);
+});
+
+test('price_moves shows how much bumpier or steadier the change would have been', async () => {
+  // Two funds that move against each other: owning both is steadier.
+  const histories = { ISWD: monthly((i) => 100 * 1.005 ** i * (i % 2 ? 1.05 : 1)), 'HIJP.L': monthly((i) => 100 * 1.005 ** i * (i % 2 ? 1 : 1.05)) };
+  const { sl } = setup({ histories, holdings: [{ ticker: 'ISWD', marketValue: 5000, shares: 50, unrealized: 0, nativeCurrency: 'USD' }] });
+  const r = await sl.priceMoves({ buys: [{ symbol: 'HIJP.L', usd: 5000 }], newMoney: 5100 });
+  assert.ok(r.pastRisk.after.volatility < r.pastRisk.before.volatility / 3);
+  assert.ok(r.pastRisk.after.worstFall > r.pastRisk.before.worstFall);
+  assert.equal(r.pastRisk.months, 60);
+  assert.equal(pastRisk({ X: 1 }, {}), null);
+});
+
+test('each market’s stocks have their own fund to beat', () => {
+  assert.deepEqual(groupsFor('pk'), ['pk']);
+  assert.deepEqual(groupsFor('jp'), ['japan', 'world']);
+  assert.deepEqual(groupsFor('hk'), ['em', 'world']);
+  assert.deepEqual(groupsFor('de'), ['europe', 'world']);
+  assert.deepEqual(groupsFor('au'), ['intl', 'world']);
+  // London-listed funds: London commission, no stamp duty, no conversion.
+  const c = (symbol) => tradeCost({ symbol, currency: 'USD', value: 1000, shares: 10, side: 'buy', liquidity: 1e6 });
+  assert.deepEqual(c('ISWD'), c('HIJP.L'));
+  assert.equal(c('HIJP.L').stamp + c('HIJP.L').fx, 0);
 });
 
 /* ------------------------------------------------------------- health */

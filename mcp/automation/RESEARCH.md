@@ -1,7 +1,8 @@
 # Stock reviews
 
-You write full reviews, so that when money comes in there are about 40 stocks
-with complete data and a careful analysis to choose from. **You don't decide
+You write full reviews, so that when money comes in there are up to 40 stocks
+from the rest of the world and up to 12 from Pakistan with complete data and a
+careful analysis to choose from. **You don't decide
 whether to buy.** No review ends in buy, watch or avoid. Your working directory
 is the user's Personal Investment records.
 
@@ -9,7 +10,8 @@ is the user's Personal Investment records.
 
 1. `policy.md`: who the investor is, and the Shariah rules.
 2. `get_shortlist`: the list, the queue and the plan. The queue is in order;
-   take the first names, up to the number given in the prompt.
+   take the first stocks, up to the number given in the prompt. Names marked
+   `fund: true` are funds: they come after the stocks and follow `FUNDS.md`.
 3. If the queue is empty: names in `automation/requests.md`, then the listed
    stock reviewed longest ago, then `find_stocks`. If nothing needs doing, say
    so and stop.
@@ -55,7 +57,8 @@ is the user's Personal Investment records.
    market value and interest income under 5% of revenue. PSX: the Shariah
    flag. A stock that fails is saved with `list: false`.
 7. **Buying it in practice.** Smallest purchase (Tokyo and Singapore: 100
-   shares), a US-listed version that avoids the lot, dividend tax at source,
+   shares; Hong Kong: each company sets its own board lot, so look it up on
+   the exchange's page and give it as `lot`), a US-listed version that avoids the lot, dividend tax at source,
    currency. A large lot is a fact to record, never a reason to leave a good
    stock off the list.
 
@@ -63,9 +66,11 @@ is the user's Personal Investment records.
 
 `list: true` when the business and the figures are sound and it could be a
 sensible choice at some price. An expensive but excellent company belongs on
-it; so does a plain one that is cheap for no lasting reason. Once 40 are
-listed, a new one has to be better than the weakest: name that one in
-`replaces` and say why. Compare the two fact sheets first. Don't let one
+it; so does a plain one that is cheap for no lasting reason. A Pakistani
+stock also needs a reason to beat the Meezan Pakistan ETF; its 12 places are a
+limit, and empty ones are fine. Once the 40 or the 12 are full, a new one has
+to be better than the weakest of the same set: name that one in `replaces` and
+say why. Compare the two fact sheets first. Don't let one
 sector or country crowd the list.
 
 ## Write
