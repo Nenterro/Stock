@@ -9,11 +9,18 @@ other is your job. You review nothing in depth here and buy nothing.
 1. `get_shortlist`: what is on the list, what is waiting, and the plan. Note
    what the list lacks: kinds of company, countries, currencies, ways of being
    attractive.
-2. `find_stocks` with no arguments. It gives six lists (cheap on DCF, cheap
-   against peers, quality, growth with rising estimates, momentum, and
-   all-rounders that do well in most ways without leading any) and about 40
-   names on rotation, which nobody has looked at for longest. Every stock has
-   its figures on one line.
+2. `find_stocks` with no arguments. It gives ten lists and about 40 names on
+   rotation, which nobody has looked at for longest. Every stock has its
+   figures on one line.
+   - Five for one strength each: cheap on DCF, cheap against peers, quality,
+     growth with rising estimates, momentum.
+   - All-rounders: strong in most ways and poor in none.
+   - Four for a pair of strengths: quality and value, growth and value,
+     quality and growth, value with estimates or price rising. These stocks
+     can be poor elsewhere, and the flags say where (`weak: growth`). Ask
+     whether that weakness matters for this company: a cheap, excellent
+     business that has stopped growing is a different case from one whose
+     estimates are being cut.
 3. Run two to four screens of your own with `find_stocks` and `where`, on
    several figures at once. Aim them at what the lists can't express: quality
    at a fair price with estimates rising, a cheap company whose profit is
@@ -34,6 +41,9 @@ other is your job. You review nothing in depth here and buy nothing.
   P/E on peak profit is not cheap. Oil, shipping, metals and memory chips
   often fill several lists at once for this reason: one good cycle, counted
   five ways. Take the best one or two, not eight.
+- Most of the quality and growth pair carry the peak flag, since profit that
+  has grown fast is above its own average. Check whether it is a lasting
+  step up or one good cycle.
 - **Values far apart** means the valuation methods disagree by more than two
   times. It is a reason to review, not to skip, but expect a wide range.
 - Free cash flow doesn't take off share-based pay, so software companies look

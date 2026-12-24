@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { valueEachWay, buildPeers, companyType, excessReturn, twoStage, ownPastPE, forwardPE, METHOD_LABEL } from '../src/utils/models/valuations.js';
-import { failedChecks, familyRanks, findStocks, skimLine, SKIM_HEADER } from '../src/utils/models/finder.js';
+import { failedChecks, familyRanks, findStocks, skimLine, SKIM_HEADER, PAIRS, LISTS } from '../src/utils/models/finder.js';
 import { createShortlist, wrongFigures, changedSince, latestPeriod, LIST_SIZE } from '../mcp/lib/shortlist.js';
 import { checkRuns, MAX_GAP } from '../mcp/automation/health.mjs';
 
@@ -129,6 +129,24 @@ test('all-rounders are good in most families and bad in none, without leading an
   for (const s of r.lists.allRounder) {
     const f = r.facts.get(s);
     assert.ok(f.strong.length >= 3 && f.weak.length === 0);
+  }
+});
+
+test('pair lists: strong in both, weak elsewhere allowed and shown', () => {
+  // Cheap and excellent, but shrinking and out of favour.
+  const odd = { sector: 'Utilities', industry: 'Water', peTTM: 10, forwardPE: 9, priceToBook: 1, evToEbitda: 6, fcfYield: 0.08, earningsYieldNormalised: 0.1, roe: 0.44, roa: 0.21, operatingMargin: 0.39, earningsCv: 0.1, debtToMarketCap: 0, revenueGrowth: -0.05, earningsGrowth: -0.05, analystGrowth: -0.02, epsRevision30d: 0, epsRevision90d: 0, revisionBreadth: 0, return1y: -0.2, fromHigh52: -0.4, aboveSma200: false };
+  const r = findStocks([...universe, row(901, { ...odd, symbol: 'ODD' }), row(902, { ...odd, symbol: 'PEAK', earningsYieldNormalised: 0.07 })], { today: TODAY });
+  assert.ok(r.lists.qualityValue.includes('ODD'));
+  assert.ok(!r.lists.allRounder.includes('ODD'));
+  assert.match(skimLine(r.facts.get('ODD')), /weak: growth, momentum/);
+  assert.ok(r.facts.get('PEAK').values.peak && !r.lists.qualityValue.includes('PEAK'), 'peak profit only looks cheap');
+  for (const [key, sides] of Object.entries(PAIRS)) {
+    assert.ok(LISTS[key] && r.lists[key].length <= 15);
+    for (const s of r.lists[key]) {
+      const f = r.facts.get(s);
+      for (const names of sides) assert.ok(names.some((k) => f.ranks[k] >= 2 / 3), `${key} ${s}`);
+      assert.ok(!(f.strong.length >= 3 && f.strong.length * 2 > f.known && !f.weak.length), `${s} belongs on the all-rounder list`);
+    }
   }
 });
 

@@ -361,12 +361,15 @@ or bought: on 23 December 2026 other sensible weightings kept only 61% of its
 picks (median of 500), and its one blended fair value hid that DCF and peer
 multiples were more than 1.5x apart for 59% of stocks. It stays as a control.
 
-1. **Find** (`src/utils/models/finder.js`, pure). Pass/fail checks, then six
-   lists: DCF, peers, quality, growth with rising estimates, momentum, and
+1. **Find** (`src/utils/models/finder.js`, pure). Pass/fail checks, then ten
+   lists: DCF, peers, quality, growth with rising estimates, momentum,
    all-rounders (top third in most of five families, bottom fifth in none;
-   related figures form one family, so P/E and P/B count once). Plus 40 names
-   on rotation, so all of the roughly 1,200 that pass are seen about twice a
-   year. Sizes were set on that day's data: 164 names on the lists.
+   related figures form one family, so P/E and P/B count once), and four
+   `PAIRS` (top third in two particular families, weak elsewhere allowed and
+   flagged; all-rounders left out, and peak profit left out where value
+   counts). Plus 40 names on rotation, so all of the roughly 1,200 that pass
+   are seen about twice a year. Sizes were set on that day's data: 164 names
+   on the first six lists, 52 more from the pairs.
 2. **Skim** (weekly, `SKIM.md`): Claude reads one line of figures per stock,
    runs its own screens on several figures, and queues names with a reason.
 3. **Review** (nightly, `RESEARCH.md`): a full review with a value range. It

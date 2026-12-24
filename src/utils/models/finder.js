@@ -7,7 +7,9 @@
  *                   percentile per stock, from several figures, so P/E and
  *                   P/B together count once
  *   3. lists        the leaders of each way of looking at a stock, plus the
- *                   all-rounders: good in most families, leader of none needed
+ *                   all-rounders (good in most families, leader of none needed)
+ *                   and four pairs (good in two particular families, whatever
+ *                   the rest look like)
  *   4. rotation     names nobody has looked at for longest, so the lists'
  *                   blind spots get seen as well
  *
@@ -151,9 +153,26 @@ export const LISTS = {
   quality: 'High quality',
   growth: 'Growing, with estimates rising',
   momentum: 'Strong price trend',
-  allRounder: 'Good in most ways at once'
+  allRounder: 'Good in most ways at once',
+  qualityValue: 'Good business at a fair price (quality and value)',
+  growthValue: 'Growing and still cheap (growth and value)',
+  qualityGrowth: 'Good business that is growing (quality and growth)',
+  valueImproving: 'Cheap and improving (value, with estimates or price rising)'
 };
-export const DEFAULT_SIZES = { global: 25, psx: 6, perSector: 6, allRounderGlobal: 40, allRounderPsx: 8, rotation: 40 };
+/**
+ * The pair lists: top third in both, ranked by the weaker of the two. Being
+ * poor elsewhere doesn't keep a stock off; it is shown beside it. All-rounders
+ * are on their own list already, so they don't take places here. Lists that
+ * use value leave out stocks on peak profit, which only look cheap.
+ */
+export const PAIRS = {
+  qualityValue: [['quality'], ['value']],
+  growthValue: [['growth'], ['value']],
+  qualityGrowth: [['quality'], ['growth']],
+  // Either sign of improvement will do.
+  valueImproving: [['value'], ['estimates', 'momentum']]
+};
+export const DEFAULT_SIZES = { global: 25, psx: 6, perSector: 6, allRounderGlobal: 40, allRounderPsx: 8, pairGlobal: 15, pairPsx: 4, rotation: 40 };
 
 const PEER_METHODS = ['peerPE', 'peerForwardPE', 'peerEvEbitda', 'peerFcf', 'peerPB', 'midCycle'];
 
@@ -220,11 +239,20 @@ export function findStocks(rows, opts = {}) {
       return n / f.known + known.reduce((a, b) => a + b, 0) / known.length / 100;
     }
   };
+  for (const [key, sides] of Object.entries(PAIRS)) {
+    score[key] = (f) => {
+      if (score.allRounder(f) != null) return null;
+      if (f.values?.peak && sides.flat().includes('value')) return null;
+      const both = sides.map((names) => Math.max(...names.map((k) => f.ranks[k] ?? 0)));
+      return both.every((x) => x >= TOP_THIRD) ? Math.min(...both) : null;
+    };
+  }
+  const size = (key, psx) => (key === 'allRounder' ? (psx ? sizes.allRounderPsx : sizes.allRounderGlobal) : key in PAIRS ? (psx ? sizes.pairPsx : sizes.pairGlobal) : psx ? sizes.psx : sizes.global);
 
   const lists = {};
   const names = new Map();
   for (const key of Object.keys(LISTS)) {
-    const pick = (pool, size) => {
+    const pick = (pool, places) => {
       const perSector = new Map();
       const out = [];
       for (const [f] of pool
@@ -233,16 +261,16 @@ export function findStocks(rows, opts = {}) {
         .sort((a, b) => b[1] - a[1] || (a[0].row.symbol < b[0].row.symbol ? -1 : 1))) {
         const n = perSector.get(f.row.sector) || 0;
         // One sector's cycle must not fill a list.
-        if (n >= Math.max(2, Math.round((sizes.perSector * size) / sizes.global))) continue;
+        if (n >= Math.max(2, Math.round((sizes.perSector * places) / sizes.global))) continue;
         perSector.set(f.row.sector, n + 1);
         out.push(f.row.symbol);
-        if (out.length >= size) break;
+        if (out.length >= places) break;
       }
       return out;
     };
     const psx = all.filter((f) => f.row.region === 'pk');
     const global = all.filter((f) => f.row.region !== 'pk');
-    lists[key] = [...pick(global, key === 'allRounder' ? sizes.allRounderGlobal : sizes.global), ...pick(psx, key === 'allRounder' ? sizes.allRounderPsx : sizes.psx)];
+    lists[key] = [...pick(global, size(key, false)), ...pick(psx, size(key, true))];
     for (const s of lists[key]) names.set(s, [...(names.get(s) || []), key]);
   }
 
@@ -289,7 +317,7 @@ export function skimLine(f) {
     p(r.epsRevision90d),
     p(r.return1y),
     p(r.dividendYield, 1),
-    [v?.peak ? 'peak profit' : '', r.earningsCv >= 0.6 ? 'uneven profit' : '', v?.agreement === 'far apart' ? 'values far apart' : '', v?.doubts.length ? 'estimates doubtful' : '', r.dataGrade === 'B' ? 'some data missing' : ''].filter(Boolean).join('; ') || '-'
+    [f.weak.length ? `weak: ${f.weak.join(', ')}` : '', v?.peak ? 'peak profit' : '', r.earningsCv >= 0.6 ? 'uneven profit' : '', v?.agreement === 'far apart' ? 'values far apart' : '', v?.doubts.length ? 'estimates doubtful' : '', r.dataGrade === 'B' ? 'some data missing' : ''].filter(Boolean).join('; ') || '-'
   ].join(' | ');
 }
 export const SKIM_HEADER =

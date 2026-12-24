@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { displayTicker } from '../utils/format';
 import { computePositions } from '../utils/portfolio_analytics';
+import { LISTS } from '../utils/models/finder';
 import { Panel, Stat, Segmented, Empty, Tag, Notice, SymbolLink, BarList, Markdown, fmtMoney, fmtPct, fmtNum, fmtBig, toneOf } from '../components/research/ResearchUI';
 import SymbolPicker from '../components/research/SymbolPicker';
 import './Research.css';
@@ -70,6 +71,7 @@ function StockCard({ entry, insight, portfolioUsd }) {
             <Tag>{e.confidence} confidence</Tag>
             <Tag tone={second[0]}>{second[1]}</Tag>
             {(f.strong || []).map((k) => <Tag key={k}>{FAMILY[k]}</Tag>)}
+            {f.weak?.length > 0 && <Tag tone="warning">Weak: {f.weak.map((k) => FAMILY[k].toLowerCase()).join(', ')}</Tag>}
             {f.peak && <Tag tone="warning">Peak profit</Tag>}
             {overdue && <Tag tone="warning">Review due</Tag>}
             {f.failed?.length > 0 && <Tag tone="critical">{f.failed.join(', ')}</Tag>}
@@ -237,6 +239,19 @@ export default function Shortlist() {
               <li key={q.symbol}>
                 <b>{displayTicker(q.symbol)}</b> <Tag>{SOURCE[q.source] || q.source}</Tag>
                 <div className="sl-note">{q.reason}</div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {data.finder?.lists && (
+        <Panel title="What the last search found" subtitle="Each list is one way of looking at the market. Claude picks from all of them.">
+          <ul className="sl-list">
+            {Object.entries(LISTS).filter(([k]) => data.finder.lists[k]?.length).map(([k, label]) => (
+              <li key={k}>
+                <b>{label}</b>
+                <div className="sl-note">{data.finder.lists[k].map(displayTicker).join(', ')}</div>
               </li>
             ))}
           </ul>
