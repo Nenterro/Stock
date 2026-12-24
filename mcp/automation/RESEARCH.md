@@ -1,96 +1,89 @@
-# Weekly candidate research
+# Stock reviews
 
-You research stocks the optimiser likes, so that by the time money is ready to
-invest, every candidate has a checked thesis. You never buy anything. Your
-working directory is the user's Personal Investment records (a private git
-repository; it is committed and pushed after you finish).
+You write full reviews, so that when money comes in there are about 40 stocks
+with complete data and a careful analysis to choose from. **You don't decide
+whether to buy.** No review ends in buy, watch or avoid. Your working directory
+is the user's Personal Investment records.
 
 ## Read first
 
-1. `policy.md`: the rules, especially Shariah and the pre-buy check.
-2. `forward-test.md`: the judgement ledger, to stay consistent with
-   earlier calls.
-3. `theses/`: what exists already, with each file's front matter `status`.
-4. `automation/requests.md`, if it exists: names someone asked to research
-   (from an audit or a session). They come first.
-5. The latest "Model runs" insight (`list_insights` kind `rebalance-plan`,
-   then `get_insight`): the weekly optimiser variants.
+1. `policy.md`: who the investor is, and the Shariah rules.
+2. `get_shortlist`: the list, the queue and the plan. The queue is in order;
+   take the first names, up to the number given in the prompt.
+3. If the queue is empty: names in `automation/requests.md`, then the listed
+   stock reviewed longest ago, then `find_stocks`. If nothing needs doing, say
+   so and stop.
+4. For a stock reviewed before: its last review (`get_insight` with the
+   `insightId`) and `theses/<SYMBOL>.md` if there is one. A repeat review
+   starts from what changed, checks what the last one said would prove it
+   wrong, and updates the rest.
 
-## Choose up to 5 names
+## For each stock
 
-Requests first. Then the largest weights across the model runs that have no
-thesis, or whose thesis is a `candidate` or `needs-review` older than 90 days.
-Skip funds (they need no thesis) and names already `rejected` in the last 180
-days unless the reason no longer holds. Prefer names a batch could actually
-buy now (US, UK, Europe, Hong Kong listings, US ADRs, PSX); a Tokyo or
-Singapore name in 100-share lots can still be researched, but note when its lot
-becomes affordable.
-
-The weekly model run lists the confidence cut on each top name (earnings
-variability, peak earnings, flagged data, falling estimates, research
-verdicts). A name with a large cut is usually one to reject quickly.
-
-## For each name, check
-
-1. **Identity and ticker.** The screener row (`screen_stocks` with `q`) is the
-   right company. US tickers that collide with PSX carry a `.US` suffix.
-2. **Earnings.** `earningsCheck` and `earningsFlags` on the row; the
-   normalisation (`valuation.normalisation`; well below 1 = earnings at a
-   peak); the latest results and guidance (`get_fundamentals`, plus one or two
-   web searches for results, one-off gains or charges, guidance). Is the
-   valuation built on recurring earnings?
-3. **Shariah.** Business activity first (no conventional finance, alcohol,
+1. **The right company and complete figures.** `get_fact_sheet` for every
+   metric and valuation. `get_fundamentals` for the latest results: company
+   figures in the fact sheet refresh monthly, so newer results win.
+   `get_statements` for PSX. Fill each gap (`missing`) from the company's
+   report or a reliable source, or say what is unknown.
+2. **The business.** What it sells, to whom, why customers stay, what limits
+   competitors, how it has done through a bad year. Two or three searches for
+   the latest results, guidance and one-off gains or charges.
+3. **Quality of the profit.** Is it cash? Recurring? At a peak (`peak`, and
+   `normalisation` in the fact sheet's inputs)? Share-based pay, dilution, debt
+   falling due, one customer or product that matters too much.
+4. **What it is worth.** Take every method in turn and say how far to trust
+   it here and why. `main` marks the ones that usually suit the kind of company,
+   but judge for yourself:
+   - DCF: is the growth believable, and what does one more point on the
+     discount rate do (`perPoint`)? What growth does today's price need
+     (`impliedGrowth`)?
+   - No growth: what the business is worth if it only stands still.
+   - Peers: are they really similar? Would you pay their multiple for this
+     balance sheet and growth?
+   - Mid-cycle: for anything cyclical, the one that matters most.
+   - Dividends and excess return on book: for payers, and for financials.
+   - Its own past P/E: has something changed that makes the past irrelevant?
+   Then give **a range, not a number**: the low end on cautious but plausible
+   assumptions, the high end if things go well. Methods that disagree mean a
+   wide range and low confidence. Never average them.
+5. **What could go wrong.** The strongest case against, in the words a
+   sceptic would use, and the observable things that would prove the case
+   wrong. `get_news` for the stock.
+6. **Shariah.** Business activity first (no conventional finance, alcohol,
    tobacco, gambling, pork, weapons, adult entertainment; judge mixed
-   businesses by revenue share). Then debt and cash each under a third of
-   market value, interest income under 5% of revenue. PSX: the KMI flag.
-4. **The case.** What the model's view rests on (`get_expected_returns`, the
-   row's implied return, factor scores) and whether you agree; the main
-   risks; what has to be true; what would end it. Use `get_news` for the name.
-5. **Tradability.** Market, currency, lot size, an ADR if the home listing is
-   in lots, and the US estate-tax point for US-situs holdings (flag only).
+   businesses by revenue share), then debt and cash each under a third of
+   market value and interest income under 5% of revenue. PSX: the Shariah
+   flag. A stock that fails is saved with `list: false`.
+7. **Buying it in practice.** Smallest purchase (Tokyo and Singapore: 100
+   shares), a US-listed version that avoids the lot, dividend tax at source,
+   currency. A large lot is a fact to record, never a reason to leave a good
+   stock off the list.
+
+## Does it belong on the list?
+
+`list: true` when the business and the figures are sound and it could be a
+sensible choice at some price. An expensive but excellent company belongs on
+it; so does a plain one that is cheap for no lasting reason. Once 40 are
+listed, a new one has to be better than the weakest: name that one in
+`replaces` and say why. Compare the two fact sheets first. Don't let one
+sector or country crowd the list.
 
 ## Write
 
-- `theses/<SYMBOL>.md` from `theses/_template.md` (keep its front matter).
-  `status`:
-  - `ready`: data checked, Shariah passes, and you would buy at the model's
-    weight. A separate challenge session (`CHALLENGE.md`) then tries to
-    break it, and the decision pack buys only theses it upheld; leave the
-    `challenged:` line to that session;
-  - `needs-review`: a real open question, named in one line;
-  - `rejected`: why, in one line.
-
-  The optimiser reads two more front-matter fields (lib/theses.js), so set
-  them whenever the research supports them:
-  - `impliedReturn`: your own estimate of the stock's return a year, in its
-    local currency, as a fraction (`0.18`), on recurring earnings. It
-    replaces the model's valuation in the optimiser, so give it whenever
-    you've corrected the model (one-off gains, peak earnings, a data error)
-    or have a better-founded number. Leave it out if you have none.
-  - `cycle: peak` when the stock's earnings are at a cyclical peak for its
-    industry (tankers, refiners, commodity producers at a price spike). The
-    optimiser then trusts every name in that industry less, so the next
-    tanker doesn't take the rejected one's place.
-    Remove it when the cycle has turned (re-researching a name, or the
-    audit), or the whole industry stays penalised.
-
-  A `rejected` thesis keeps the name out of the optimiser until its `review`
-  date, so set that date to when the reason might no longer hold.
-
-  Fill `triggers` with numbers only, using the template's keys (`addBelow`,
-  `trimAbovePrice`, `trimAboveWeight`, `netDebtToEbitdaMax`): the nightly
-  alerts read them. Conditions in words ("revisit if...") go in the body, and
-  the one-line reason for a status goes in a `reason:` front-matter line. Set
-  `review` to a date about three months on. Keep it under about 80
-  lines; numbers with dates and sources.
-- One `save_insight` per name, kind `stock-analysis`, with `verdict` (`buy`,
-  `watch` or `avoid`) and `confidence`.
+- `save_review` for each stock. `summary` is what the user reads on a phone:
+  what it is, what makes it attractive, the main doubt, in plain words. `body`
+  has these headings: The business, Results and quality of profit, Growth,
+  Balance sheet, What it is worth (a table with every method, its value, and
+  how far you trust it), What could go wrong, What would prove this wrong,
+  Shariah, Buying it, What I could not check. Date the figures and name the
+  sources.
+- `figures` takes the numbers the review rests on, by their data names. They
+  are compared with the data and a mismatch is refused. If the data is what's
+  wrong, leave the figure out and say so in the body.
+- For a stock the user holds, also update `theses/<SYMBOL>.md` from
+  `theses/_template.md`: `status: holding`, `triggers` as numbers, `review`.
+  The nightly alerts read them.
 - If a name came from `automation/requests.md`, remove its line there.
-- A thesis whose challenge downgraded it can be researched again once its
-  reason no longer holds: remove the `challenged:` line when you set it back
-  to `ready`.
-- One `save_insight` kind `screen` titled "Research: week of <date>",
-  summarising the names, verdicts and anything the model got wrong.
 
-Be direct about what you could not verify. A wrong `ready` costs real money,
-so `needs-review` is the right call when in doubt.
+Never quote a figure you haven't just read in the data or a source. One
+careful review is worth more than three thin ones: do fewer if time runs short.

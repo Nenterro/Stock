@@ -6,12 +6,19 @@
  * before they are needed.
  *
  *   node mcp/automation/run.mjs models        weekly: optimiser variants, saved
- *                                             as a snapshot, and the next batch's
- *                                             contribution plan
+ *                                             as a snapshot (a control for the
+ *                                             shortlist, not a decision)
  *   node mcp/automation/run.mjs alerts        nightly: holdings checks (thesis
  *                                             triggers, Shariah ratios, earnings
- *                                             flags, big moves, risk register);
- *                                             an alert only when something new
+ *                                             flags, big moves, risk register),
+ *                                             an alert only when something new;
+ *                                             then `shortlist` and `health`
+ *   node mcp/automation/run.mjs shortlist     refresh the shortlist's figures and
+ *                                             queue what changed for a review
+ *   node mcp/automation/run.mjs health        did every scheduled run work? An
+ *                                             alert when one failed or is missing
+ *   node mcp/automation/run.mjs pending       print the reviews waiting for a
+ *                                             second read (claude-task.sh)
  *   node mcp/automation/run.mjs bookkeeping   monthly: last month's returns for
  *                                             the forward-test portfolios, and
  *                                             ledger entries scored when due
@@ -24,7 +31,7 @@
  * bare repo); this script pulls it before reading and commits and pushes what
  * it writes there.
  */
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +42,9 @@ import * as pf from '../lib/portfolio.js';
 import * as store from '../lib/store.js';
 import { buildInputs, runModels } from '../../src/utils/models/pipeline.js';
 import { POLICY_SLEEVES } from '../../src/utils/models/construct.js';
-import { planContribution } from '../../src/utils/portfolio_analytics.js';
+import { EXCLUDED_INDUSTRY } from '../../src/utils/models/finder.js';
+import { createShortlist, LIST_SIZE } from '../lib/shortlist.js';
+import { checkRuns, readStatus } from './health.mjs';
 
 const args = process.argv.slice(2);
 const task = args[0];
@@ -126,10 +135,6 @@ const readTheses = () => readThesesIn(PI);
 
 /* ------------------------------------------------------------ candidates */
 
-// Business activities excluded before the optimiser sees a stock (MSCI
-// Islamic-style). The thesis check is still Claude's: this only keeps
-// obvious non-starters out of the automated runs.
-const EXCLUDED_INDUSTRY = /tobacco|winer|distill|brewer|gambling|casino|lodging|aerospace & defense|entertainment|banks|insurance|asset management|capital markets|credit services|mortgage|financial conglomerates|shell companies/i;
 // Core funds, plus the asset classes with their own assumptions (gold: RMAU.L
 // in USD, the Meezan Gold Fund in PKR; sukuk: HSKD.L).
 const CORE_FUNDS = ['ISWD', 'ISDE', 'ISDU', 'IGDA', 'UMMA', 'SPUS', 'HLAL', 'MZNPETF', 'RMAU.L', 'MGF.7E5920', 'HSKD.L'];
@@ -157,7 +162,7 @@ async function candidates(holdings, rows) {
 
 /* ------------------------------------------------------------------ models */
 
-const SETTINGS_DEFAULTS = { batchUsd: 2500, investNow: 30000, minPositionUsd: 500, maxStockWeight: 0.06 };
+const SETTINGS_DEFAULTS = { investNow: 30000, minPositionUsd: 500, maxStockWeight: 0.06 };
 
 async function models() {
   piPull();
@@ -238,7 +243,7 @@ async function models() {
       .map(([s, x]) => `${s} ${pct(x)}`)
       .join(', ');
   const body = [
-    `Weekly optimiser runs on ${symbols.length} candidates (holdings, targets, watchlist, open theses, core funds, the top Shariah-screened global stocks per sector, the top liquid PSX Shariah stocks). Sized for +${usd(cfg.investNow)}, minimum position ${usd(cfg.minPositionUsd)}, stock cap ${pct(cfg.maxStockWeight, 0)}. The output is an input to judgement, not a decision.`,
+    `Weekly optimiser runs on ${symbols.length} candidates (holdings, targets, watchlist, open theses, core funds, the top Shariah-screened global stocks per sector, the top liquid PSX Shariah stocks). Sized for +${usd(cfg.investNow)}, minimum position ${usd(cfg.minPositionUsd)}, stock cap ${pct(cfg.maxStockWeight, 0)}. The old way of choosing, kept as a control to measure the shortlist against; no decision rests on it.`,
     '',
     '| Run | Risk aversion | Expected | Volatility | Funds | Stocks | Pakistan | 10y median (p5) | Worst-10% drawdown |',
     '|---|---|---|---|---|---|---|---|---|',
@@ -269,55 +274,12 @@ async function models() {
   const saved = await saveInsight({
     id: st.modelInsightId,
     kind: 'rebalance-plan',
-    title: `Model runs, week of ${TODAY}`,
+    title: `Control: model runs, week of ${TODAY}`,
     summary: `Unconstrained: ${pct(results[0].expectedReturn)} expected, ${pct(results[0].volatility)} volatility; funds ${pct(results[0].sleeves.globalCore, 0)}, stocks ${pct(results[0].sleeves.globalStocks, 0)}, Pakistan ${pct(results[0].sleeves.pakistan, 0)}.`,
     body
   });
 
-  // The next batch, against the saved planner targets (the System's).
-  const targets = rows.find((r) => r.kind === 'targets')?.data;
-  let planId = st.planInsightId;
-  if (targets?.targets) {
-    const t = targets.targets;
-    const missing = [...new Set([...Object.keys(t), 'ISWD'].map((s) => s.toUpperCase()))].filter((s) => !pos.holdings.some((h) => h.ticker === s));
-    const prices = {};
-    const nativeCcy = Object.fromEntries(pos.holdings.map((h) => [h.ticker, String(h.nativeCurrency || 'USD').toUpperCase()]));
-    if (missing.length) {
-      const q = await api.quotes(missing);
-      for (const s of missing) {
-        const quote = q[s];
-        if (!quote?.price) continue;
-        const native = String(quote.currency || 'USD').toUpperCase();
-        nativeCcy[s] = native;
-        prices[s] = native === 'USD' ? quote.price : native === 'PKR' ? quote.price / pos.fxRate : quote.price * pos.fxRate;
-      }
-    }
-    const lots = Object.fromEntries(Object.keys(t).filter((s) => /\.(T|SI)$/i.test(s)).map((s) => [s.toUpperCase(), 100]));
-    const plan = planContribution(pos.holdings, t, cfg.batchUsd, { prices, wholeShares: true, minTrade: 150, lots, standIn: 'ISWD' });
-    const pkrBuys = (plan.buys || []).filter((b) => nativeCcy[b.ticker] === 'PKR');
-    const planBody = [
-      `Pre-computed for the next ${usd(cfg.batchUsd)} batch against the saved targets (${targets.setBy || 'unknown'}, ${String(targets.updatedAt || '').slice(0, 10)}), prices of ${TODAY}. Recomputed weekly; check prices before placing orders.`,
-      '',
-      '| Buy | Amount | Shares | Price |',
-      '|---|---|---|---|',
-      ...(plan.buys || []).map((b) => `| ${b.ticker} | ${usd(b.amount)} | ${b.shares ?? '-'} | ${b.price != null ? `$${b.price.toFixed(2)}` : '-'} |`),
-      '',
-      `Left over: ${usd(plan.leftover)}.`,
-      plan.waiting?.length ? `Waiting for a whole lot: ${plan.waiting.map((w) => `${w.ticker} (ready at a ${usd(w.readyAtPortfolio)} portfolio)`).join(', ')}.` : '',
-      pkrBuys.length ? `PSX buys need a USD→PKR transfer (batched every 2-3 months by policy): ${pkrBuys.map((b) => b.ticker).join(', ')}.` : '',
-      plan.warnings?.length ? `Notes: ${plan.warnings.join(' ')}` : ''
-    ].join('\n');
-    const p = await saveInsight({
-      id: st.planInsightId,
-      kind: 'contribution-plan',
-      title: `Ready: next ${usd(cfg.batchUsd)} batch`,
-      summary: (plan.buys || []).map((b) => `${b.ticker} ${usd(b.amount)}`).join(', ') || 'Nothing to buy against the current targets.',
-      body: planBody,
-      symbols: (plan.buys || []).map((b) => b.ticker)
-    });
-    planId = p.id;
-  }
-  await upsertResearch('automation_state', '*', { modelInsightId: saved.id, planInsightId: planId, lastModels: TODAY });
+  await upsertResearch('automation_state', '*', { modelInsightId: saved.id, lastModels: TODAY });
 }
 
 /* ------------------------------------------------------------------ alerts */
@@ -392,6 +354,81 @@ async function alerts() {
     });
   }
   await upsertResearch('automation_state', '*', { alerts: nextSeen, lastAlerts: TODAY });
+  // One nightly cron entry covers all three; none stops the next.
+  for (const [name, step] of [['shortlist', shortlistTask], ['health', health]]) {
+    try {
+      await step();
+    } catch (e) {
+      log(`${name} failed: ${e.message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
+/* --------------------------------------------------------------- shortlist */
+
+const shortlist = createShortlist({ api, pf, store: DRY ? dryStore() : store, today: () => TODAY });
+
+/** Prints writes instead of making them. */
+function dryStore() {
+  const say = (what) => async (coll, a) => (log(`would ${what} ${typeof a === 'string' ? a : `${a.kind}/${a.symbol ?? a.title}`}`), { id: 'dry' });
+  return { ...store, create: say('create'), update: say('update'), remove: say('remove') };
+}
+
+async function shortlistTask() {
+  const r = await shortlist.refresh();
+  log(`shortlist: ${r.refreshed} refreshed, ${r.queued.length} queued (${r.queued.join(', ') || 'none'}), ${r.waiting} waiting${r.problems.length ? `; ${r.problems.join(' | ')}` : ''}`);
+  // The same list as an insight, so a chat that can only read insights has it.
+  const o = await shortlist.overview();
+  if (!o.listed.length && !o.queue.length) return;
+  const n = (x) => (x == null ? '-' : Number(x.toPrecision(4)).toLocaleString('en-US'));
+  const st = await state();
+  const saved = await saveInsight({
+    id: st.shortlistInsightId,
+    kind: 'screen',
+    title: 'Shortlist: where it stands',
+    summary: `${o.listed.length} of ${LIST_SIZE} places filled, ${o.queue.length} stocks waiting for a review.`,
+    symbols: [],
+    body: [
+      `Reviewed stocks as of ${TODAY}, widest gap to the middle of the value range first. No line is a recommendation to buy: that is decided across the whole list, the holdings and the funds when there is money to invest.`,
+      '',
+      '| Stock | Price | Worth | Confidence | Smallest buy | Reviewed | Second read |',
+      '|---|---|---|---|---|---|---|',
+      ...o.listed.map((e) => `| ${e.symbol} ${e.facts?.name || ''} | ${n(e.facts?.price)} ${e.facts?.currency || ''} | ${n(e.low)} to ${n(e.high)} | ${e.confidence} | ${usd(e.facts?.smallestBuyUsd)} | ${e.reviewedAt} | ${e.secondRead?.result || 'waiting'} |`),
+      '',
+      ...o.listed.map((e) => `**${e.symbol}:** ${e.summary} Main risk: ${e.risks?.[0] || '-'}`),
+      '',
+      '**Plan**',
+      '',
+      ...(o.plan.length ? o.plan.map((p) => `- ${p.text} (${p.reason}; look again ${p.reviewOn})`) : ['Nothing planned.']),
+      '',
+      `**Waiting for a review:** ${o.queue.map((q) => `${q.symbol} (${q.reason})`).join('; ') || 'none'}.`
+    ].join('\n')
+  });
+  if (saved.id !== st.shortlistInsightId) await upsertResearch('automation_state', '*', { shortlistInsightId: saved.id });
+}
+
+/** Reviews on the list that no second session has read yet. */
+async function pending() {
+  process.stdout.write(`${(await shortlist.needSecondRead()).join(' ')}\n`);
+}
+
+/* ------------------------------------------------------------------ health */
+
+async function health() {
+  const old = (await research('automation_health', '*'))?.data || {};
+  const now = checkRuns(readStatus(), { now: new Date(), since: old.since || TODAY });
+  const known = new Set((old.problems || []).map((p) => p.key));
+  const fresh = now.problems.filter((p) => !known.has(p.key));
+  await upsertResearch('automation_health', '*', { since: old.since || TODAY, checkedAt: new Date().toISOString(), tasks: now.tasks, problems: now.problems });
+  log(`health: ${now.problems.length} problems, ${fresh.length} new`);
+  if (!fresh.length) return;
+  await saveInsight({
+    kind: 'note',
+    title: `Alert: ${fresh.length === 1 ? 'a scheduled run' : `${fresh.length} scheduled runs`} did not work`,
+    summary: fresh.map((p) => p.text).join(' ').slice(0, 390),
+    body: [...now.problems.map((p) => `- ${fresh.includes(p) ? '**New:** ' : ''}${p.text}`), '', 'The last state of every run is on the Shortlist page.'].join('\n')
+  });
 }
 
 /* -------------------------------------------------------------- bookkeeping */
@@ -458,11 +495,18 @@ async function bookkeeping() {
   const rows = await pf.research();
   const ft = rows.find((r) => r.kind === 'forward_test' && r.symbol === '*')?.data || {};
   const recorded = ft.portfolios || {};
-  // Weights in force at the start of the month: the latest recorded before it ends.
-  const asOf = (list) => (list || []).filter((x) => x.from <= `${month}-31`).sort((a, b) => (a.from < b.from ? 1 : -1))[0]?.weights || null;
-  const snapshots = rows.filter((r) => r.kind === 'model_snapshot' && r.symbol <= `${month}-31`).sort((a, b) => (a.symbol < b.symbol ? 1 : -1));
+  // Weights in force when the month began. Ones set during the month would
+  // credit it with what was only known later (until December 2026 they were
+  // applied to the whole month).
+  const start1 = `${month}-01`;
+  const asOf = (list) => (list || []).filter((x) => x.from <= start1).sort((a, b) => (a.from < b.from ? 1 : -1))[0]?.weights || null;
+  const snapshots = rows.filter((r) => r.kind === 'model_snapshot' && r.symbol <= start1).sort((a, b) => (a.symbol < b.symbol ? 1 : -1));
+  const control = rows.filter((r) => r.kind === 'control' && r.symbol <= start1).sort((a, b) => (a.symbol < b.symbol ? 1 : -1))[0]?.data;
+  const equal = (list) => (list?.length >= 10 ? Object.fromEntries(list.map((s) => [s, 1 / list.length])) : null);
   const sets = {
     System: asOf(recorded.System),
+    Shortlist: equal(control?.shortlist),
+    'Old score': equal(control?.oldScore),
     Optimiser: snapshots[0]?.data?.variants?.[0]?.weights || asOf(recorded.Optimiser),
     ...BENCHMARKS
   };
@@ -525,11 +569,11 @@ async function bookkeeping() {
     title: `Forward test: ${month}`,
     summary: `Actual ${pct(result.Actual)}, System ${pct(result.System)}, Optimiser ${pct(result.Optimiser)}, Funds-only ${pct(result['Funds-only'])}, ACWI ${pct(result['Market (ACWI)'])}.`,
     body: [
-      `Returns for ${month} in USD. Weight-based portfolios are rebalanced monthly to their recorded weights; Actual is the app's time-weighted return. One month is noise: judge after four quarters.`,
+      `Returns for ${month} in USD. Weight-based portfolios are rebalanced monthly to their recorded weights; Actual is the app's time-weighted return. Shortlist and Old score hold their stocks in equal parts, as recorded before the month began. One month is noise: judge after four quarters.`,
       '',
       '| Portfolio | Return |',
       '|---|---|',
-      ...['Actual', 'System', 'Optimiser', 'Funds-only', 'Market (ACWI)', 'Previous'].map((k) => `| ${k} | ${pct(result[k])} |`),
+      ...['Actual', 'System', 'Shortlist', 'Old score', 'Optimiser', 'Funds-only', 'Market (ACWI)', 'Previous'].map((k) => `| ${k} | ${pct(result[k])} |`),
       '',
       scored.length ? `**Ledger entries scored:**\n${scored.map((s) => `- ${s}`).join('\n')}` : '_No ledger entries due._'
     ].join('\n')
@@ -563,14 +607,14 @@ async function paper() {
   }
 }
 
-const tasks = { models, alerts, bookkeeping, paper };
+const tasks = { models, alerts, bookkeeping, paper, shortlist: shortlistTask, health, pending };
 if (!tasks[task]) {
   console.error(`Usage: node mcp/automation/run.mjs <${Object.keys(tasks).join('|')}> [--dry] [--pi <dir>]`);
   process.exit(2);
 }
 try {
   await tasks[task]();
-  process.exit(0);
+  process.exit(process.exitCode || 0);
 } catch (e) {
   console.error(`[automation:${task}] failed: ${e.stack || e.message}`);
   process.exit(1);

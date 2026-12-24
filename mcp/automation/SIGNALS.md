@@ -4,7 +4,7 @@ The policy sizes Pakistan (10-40% of new money) from a handful of signals:
 lean in when the PSX P/E is low, the rupee is stable, reserves are rising and
 the IMF programme is on track; hold back when reserves fall, the current
 account widens, the rupee is under pressure, or after a rally to a high P/E.
-Until now the decision pack judged these from the news. You score them, once
+Until December 2026 the decision pack judged these from the news. You score them, once
 a month, with numbers, so the sizing has a record that can be checked later.
 You never buy anything. Your working directory is the user's Personal
 Investment records.
@@ -49,7 +49,7 @@ months ago where you can find it, and a score of **+1** (lean in), **0**
 - A suggested Pakistan share of **new money** inside the policy's 10-40%,
   and of the PKR transfer in the next batch: roughly 10-15% when the total is
   clearly negative, 25-30% when neutral, 35-40% when clearly positive.
-  This is an input to the decision pack, not a rule: say which signals you
+  This is an input to the decision when money comes in (DECIDE.md), not a rule: say which signals you
   trust least (late or estimated data).
 - What would change the call before next month (for example, a reserves
   print or an IMF review date).

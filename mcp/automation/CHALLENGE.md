@@ -1,66 +1,39 @@
-# Thesis challenge
+# Second read
 
-Research marks a stock `ready` when it would buy it. You are the second
-reader: a separate session whose job is to find the reason **not** to buy,
-before the decision pack can put money into it. One session agreeing with
-itself is the failure you exist to stop. You never buy anything. Your working
-directory is the user's Personal Investment records.
+Another session reviewed these stocks and put them on the shortlist. You are
+the independent second reader: your job is to find what it missed, before any
+money can follow it. One session agreeing with itself is the failure you
+exist to stop. You never buy anything and you don't judge whether to buy.
 
-The prompt names the theses to challenge (status `ready`, no `challenged:`
-line yet).
+The prompt names the reviews to read.
 
-## Read first
+## For each one
 
-1. `policy.md`: the rules, especially Shariah and the pre-buy check.
-2. The thesis itself, and `forward-test.md` (the judgement ledger) for how
-   similar calls were made.
+1. **Your own view first.** `get_fact_sheet` and `get_fundamentals`
+   (`get_statements` for PSX), before you open the review. Write down what you
+   think it is worth, as a range, and your two biggest worries.
+2. **Then the review**: `get_shortlist` for the range, risks and `wrongIf`;
+   `get_insight` with its `insightId` for the text.
+3. **Try to break it.**
+   - Do its numbers match the data, with their dates? One-off gains, peak
+     profits, a share-count or currency error, a second class of shares?
+   - Shariah: the business and the three ratios on today's market value.
+     Anything within a fifth of a limit is a finding.
+   - Search for the strongest case against: short reports, lawsuits,
+     regulators, customer concentration, the latest guidance.
+   - Which assumption does the range lean on most, and what is the evidence?
+   - Is the range honest? A narrow one where the methods disagree is not.
 
-Form your own view before leaning on the thesis's reasoning: pull the data
-yourself rather than trusting the numbers quoted in it.
+## Record
 
-## For each thesis, try to break it
+`record_second_read` for each:
 
-1. **The numbers.** Re-pull the screener row (`screen_stocks` with `q`),
-   `get_fundamentals`, `get_technicals` and, for PSX, `get_statements`.
-   Does every number the thesis rests on match, with its date? Look for
-   one-off gains, revaluations, peak-cycle earnings, a share count or
-   currency error, a dual share class.
-2. **Shariah.** Recheck the business activity and the three ratios on
-   today's market value. Anything within 20% of a limit is a finding.
-3. **The strongest case against.** Search for it (bear cases, short reports,
-   regulatory, litigation, customer concentration, the latest results and
-   guidance; `get_news` for the name). Write the best argument a sceptical
-   analyst would make, in a few lines.
-4. **What has to be true.** For each item in the thesis: is there evidence
-   it is true now? Which one is weakest?
-5. **Against the alternative.** Would the same money do as well in the fund
-   it would otherwise go to (ISWD/ISDE for global names, MZNPETF for PSX)?
-   The thesis must give a reason this stock beats that, not only that it is
-   good.
-6. **The return estimate.** If the thesis sets `impliedReturn`, is it on
-   recurring earnings, in local currency, and consistent with the numbers?
-   The optimiser uses it in place of its own valuation.
+- `agrees`: nothing that changes the picture. The note still gives the
+  strongest case against.
+- `changed`: the range or the risks were off. Give the corrected `low` and
+  `high`, or `addRisks`, and why.
+- `unsound`: a real error, or it fails the Shariah rules. It leaves the list
+  and goes back in the queue.
 
-## Verdict
-
-- **upheld**: no finding that changes the decision. Add to the front matter
-  `challenged: <date> upheld`.
-- **upheld with changes**: buy, but the weight, the add price or a trigger
-  should change. Make the edits, and add
-  `challenged: <date> upheld (changed: <what>)`.
-- **downgraded**: a real problem. Set `status: needs-review` (or `rejected`),
-  put the one-line reason in `reason:`, and add
-  `challenged: <date> downgraded`.
-
-In every case add a `## Challenge (<date>)` section to the thesis: what you
-checked, the strongest case against, the weakest "has to be true", and the
-verdict with its reason. Keep it under about 30 lines.
-
-When in doubt, downgrade: a wrong `ready` costs real money, a wrong
-`needs-review` costs a week.
-
-## Write
-
-- The thesis edits above.
-- One `save_insight` kind `stock-analysis` per name, titled
-  "<SYMBOL>: challenge <verdict>", with the strongest case against.
+When your own range and the review's barely overlap, that is a finding, not a
+rounding difference: say which one the evidence supports.

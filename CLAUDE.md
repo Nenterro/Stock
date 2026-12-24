@@ -202,7 +202,8 @@ Model choices made in the November 2026 review (change them knowingly):
   (`epsRevision90d`), and research verdicts. The optimiser's biggest picks
   had been its biggest errors (peak-cycle tankers and refiners trusted as
   much as steady compounders).
-- Research verdicts reach the optimiser through `mcp/lib/theses.js` (the
+- Older research verdicts reach the optimiser (a control since December 2026)
+  through `mcp/lib/theses.js` (the
   Personal Investment theses' front matter; `build_model_portfolio`
   `applyResearch`, and the weekly run): `rejected` names are left out until
   their `review` date unless held; `needs-review` halves confidence;
@@ -353,6 +354,51 @@ stocks: grade-A Shariah names went from 0 to 33 when it was connected.
   in an hour) are requeued by `retryTransientFailures`, which the daily top-up
   step runs.
 
+### The shortlist (since 24 December 2026)
+
+How stocks are chosen. The 0-100 score no longer decides what gets reviewed
+or bought: on 23 December 2026 other sensible weightings kept only 61% of its
+picks (median of 500), and its one blended fair value hid that DCF and peer
+multiples were more than 1.5x apart for 59% of stocks. It stays as a control.
+
+1. **Find** (`src/utils/models/finder.js`, pure). Pass/fail checks, then ten
+   lists: DCF, peers, quality, growth with rising estimates, momentum,
+   all-rounders (top third in most of five families, bottom fifth in none;
+   related figures form one family, so P/E and P/B count once), and four
+   `PAIRS` (top third in two particular families, weak elsewhere allowed and
+   flagged; all-rounders left out, and peak profit left out where value
+   counts). Plus 40 names on rotation, so all of the roughly 1,200 that pass
+   are seen about twice a year. Sizes were set on that day's data: 164 names
+   on the first six lists, 52 more from the pairs.
+2. **Skim** (weekly, `SKIM.md`): Claude reads one line of figures per stock,
+   runs its own screens on several figures, and queues names with a reason.
+3. **Review** (nightly, `RESEARCH.md`): a full review with a value range. It
+   carries **no buy, watch or avoid**. `save_review` checks the figures it
+   quotes against the data and refuses a mismatch.
+4. **Second read** (`CHALLENGE.md`): an independent session on every newly
+   listed or revised review.
+5. **Decide** (`DECIDE.md`, `get_decision_brief`, `price_moves`): only when
+   the user has money, across the list, the holdings, the funds and the plan.
+
+- `src/utils/models/valuations.js` works out each method apart (DCF in three
+  cases, no growth, excess return, dividends, mid-cycle, five peer multiples,
+  its own past P/E), marks those that suit the kind of company, and gives their
+  range. Never average them. The base DCF is the backend's, so the app shows
+  one DCF. Free cash flow does not take off share-based pay.
+- `forwardPE()` drops forward P/Es that look like they predate a share split
+  (28 stocks on that day, mostly Japanese: Keyence at 8 against 34 trailing).
+- Global company figures refresh monthly, prices nightly. Reviews read
+  `get_fundamentals` for newer results.
+- `mcp/lib/shortlist.js` holds the records (research kinds `shortlist`,
+  `review_queue`, `finder`, `plan`, `control`; its header describes them) and
+  the nightly `refresh`, which queues a review on new results, a 15% move, a
+  10-point cut in estimates, a failed check or after three months. App:
+  `/shortlist` (`src/pages/Shortlist.jsx`), where the user can also ask for a
+  review.
+- Judging it: `control` records the shortlist and the old score's top 40 each
+  week, before the outcome; the monthly bookkeeping compares both, in equal
+  parts, with the funds and the market.
+
 ### Investment automation (`mcp/automation/`)
 
 Runs on the home server from cron (UTC; Pakistan is UTC+5), using the
@@ -363,21 +409,26 @@ there. Since the move to the Max plan (November 2026) every Claude task runs
 on Opus.
 
 - `cron.sh <task>` runs `run.mjs` (plain code, no Claude):
-  - `alerts`: nightly 21:55.
-  - `models`: Tuesday 09:00. Optimiser variants plus the next batch's
-    contribution plan.
-  - `bookkeeping`: the 1st at 06:00. Forward-test returns and ledger scoring.
+  - `alerts`: nightly 21:55. Then, in the same run, `shortlist` (refresh and
+    queue) and `health`.
+  - `health` (`health.mjs`): every run leaves its state in
+    `~/stock-automation/status/<task>`; a failed or missing run raises an
+    "Alert:" insight and a notice on the Shortlist page, at once when a Claude
+    task fails. Added after an expired Claude login stopped every run from 18
+    to 21 December 2026 with nothing said. A new cron entry needs a line in
+    `MAX_GAP`.
+  - `models`: Tuesday 09:00. Optimiser variants, a control only.
+  - `bookkeeping`: the 1st at 06:00. Forward-test returns and ledger scoring,
+    with the weights in force when the month began.
 - `claude-task.sh <task>` runs one headless session per task, instructions in
   `<TASK>.md`. Only one runs at a time (a shared lock), with only that task's
   tools:
   - `watch`: nightly 22:05.
-  - `research`: Tuesday to Saturday 22:15, 4 names a run (`RESEARCH_NAMES`).
-  - `challenge`: nightly 01:30. A second session tries to break each thesis
-    research marked `ready`; the pack buys only theses it upheld
-    (`challenged:` in the front matter). Exits without a session when there
-    is nothing to challenge.
+  - `skim`: Monday 22:15 (an old `pack` cron line runs it too).
+  - `research`: Tuesday to Saturday 22:15, 3 reviews a run (`RESEARCH_NAMES`).
+  - `challenge`: nightly 01:30, up to 4 second reads (`CHALLENGE_NAMES`).
+    Exits without a session when there is nothing to read.
   - `audit`: Sunday 22:15, weekly.
-  - `pack`: Monday 22:15.
   - `signals`: the 2nd at 03:00. Scores the policy's Pakistan sizing signals
     into `research/pakistan-signals.md` and a "Pakistan signals" insight.
   - `trader-news` (weeknights 21:30, after the US close) and
@@ -411,7 +462,7 @@ on Opus.
   (a `10#` in the old fortnightly audit line silently stopped it from ever
   running until 25 November 2026).
 - Outputs land in the app (Insights; research records `model_snapshot`,
-  `automation_state`, `forward_test`) and in the private Personal Investment
+  `automation_state`, `automation_health`, `forward_test` and the shortlist's) and in the private Personal Investment
   repository. That repository is a bare repo at `~/personal-investment.git` on
   the server, with a working clone at `~/personal-investment`, and the
   gitignored `Personal Investment/` folder here is another clone. Each run
