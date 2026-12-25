@@ -45,8 +45,6 @@ export default function BackendStatusDot() {
       ? 'guest'
       : syncStatus?.mode;
   const sync = SYNC_LABELS[mode] || SYNC_LABELS.pending;
-  // Phones show the dots alone, except when there is something to do about it.
-  const syncTextClass = sync.action === 'sign-in' ? 'status-text' : 'status-text desktop-only';
 
   const retry = async () => {
     setRetrying(true);
@@ -72,7 +70,7 @@ export default function BackendStatusDot() {
         </span>
 
         <span className={`status-dot sync-${sync.tone}`} style={{ marginLeft: '6px' }} />
-        <span className={syncTextClass} style={{ fontSize: '11px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+        <span className="status-text desktop-only" style={{ fontSize: '11px', fontWeight: 600 }}>
           {sync.text}
         </span>
       </button>
