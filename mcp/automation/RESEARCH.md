@@ -31,7 +31,10 @@ is the user's Personal Investment records.
    competitors, how it has done through a bad year. Two or three searches for
    the latest results, guidance and one-off gains or charges.
 3. **Quality of the profit.** Is it cash? Recurring? At a peak (`peak`, and
-   `normalisation` in the fact sheet's inputs)? Share-based pay, dilution, debt
+   `normalisation` in the fact sheet's inputs)? Compare the last four quarters:
+   a tax rate or margin far from the others is usually a one-off (a tax
+   reversal, a disposal), and it sits inside the trailing EPS and every method
+   built on it. Take it out before using any P/E. Share-based pay, dilution, debt
    falling due, one customer or product that matters too much.
 4. **What it is worth.** Take every method in turn and say how far to trust
    it here and why. `main` marks the ones that usually suit the kind of company,
@@ -47,7 +50,10 @@ is the user's Personal Investment records.
    - Its own past P/E: has something changed that makes the past irrelevant?
    Then give **a range, not a number**: the low end on cautious but plausible
    assumptions, the high end if things go well. Methods that disagree mean a
-   wide range and low confidence. Never average them.
+   wide range and low confidence, and methods that agree because they share one
+   earnings figure prove nothing. Never average them. Both ends must follow from
+   cases written in the review, and the low end is no higher than its weakest
+   case.
 5. **What could go wrong.** The strongest case against, in the words a
    sceptic would use, and the observable things that would prove the case
    wrong. `get_news` for the stock.

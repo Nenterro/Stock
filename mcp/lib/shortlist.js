@@ -24,7 +24,7 @@
  */
 import { findStocks, failedChecks, familyRanks, strengths, skimLine, SKIM_HEADER, LISTS } from '../../src/utils/models/finder.js';
 import { buildPeers, valueEachWay } from '../../src/utils/models/valuations.js';
-import { PLACES, FUNDS, poolOf } from '../../src/utils/models/places.js';
+import { PLACES, FUNDS, poolOf, fundSymbol } from '../../src/utils/models/places.js';
 import { tradeCost, lotSize } from '../paper/engine.mjs';
 import { createFunds, usdPoints, pastRisk } from './funds.js';
 
@@ -572,7 +572,8 @@ export function createShortlist({ api, pf, store, today = () => new Date().toISO
    * What a set of sales and purchases costs, and where it leaves the
    * portfolio. Amounts in USD; buys are cut to whole shares and lots.
    */
-  async function priceMoves({ sells = [], buys = [], newMoney = 0, newMoneyPkr = 0 }) {
+  async function priceMoves({ newMoney = 0, newMoneyPkr = 0, ...asked }) {
+    const [sells, buys] = [asked.sells, asked.buys].map((l) => (l || []).map((x) => ({ ...x, symbol: fundSymbol(x.symbol) })));
     const pos = await pf.positions({ currency: 'USD' });
     const held = new Map(pos.holdings.map((h) => [up(h.ticker), h]));
     const symbols = [...new Set([...sells, ...buys].map((x) => up(x.symbol)))];

@@ -178,9 +178,9 @@ const MODEL = {
   assumptions: { inflation: { USD: 0.025 } },
   markets: [{ key: 'europe', name: 'Europe', expected: est(0.05, 0.085, 0.095) }],
   funds: [
-    { symbol: 'ISWD', pe: 22, expected: est(0.03, 0.07, 0.09) },
-    { symbol: 'MZNPETF', expected: est(0.03, 0.1, 0.12) },
-    { symbol: 'SPTE', pe: 25, expected: est(0.02, 0.05, 0.06) },
+    { symbol: 'ISWD', pe: 22, expenseRatio: 0.003, expected: est(0.03, 0.07, 0.09) },
+    { symbol: 'MZNPETF', expenseRatio: 0.005, expected: est(0.03, 0.1, 0.12) },
+    { symbol: 'SPTE', pe: 25, expenseRatio: 0.0055, expected: est(0.02, 0.05, 0.06) },
     { symbol: 'RMAU.L', assetClass: 'gold', expected: est(0, 0.03, 0.05) }
   ]
 };
@@ -477,6 +477,13 @@ test('a missing estimate falls back to the P/E, then to the market, less the fun
   close(eu.base, 0.082);
   assert.match(eu.basis, /not only the Shariah part/);
   assert.equal(expectedFor({ symbol: 'X', group: 'other' }, MODEL).base, null);
+  // The backend's own estimate already has the cost off, unless it knew none.
+  close(expectedFor({ symbol: 'ISWD', group: 'world', ter: 0.003 }, MODEL).high, 0.09);
+  const noCost = { funds: [{ symbol: 'IGDA', pe: 22, expenseRatio: null, expected: est(0.025, 0.071, 0.078) }] };
+  const igda = expectedFor({ symbol: 'IGDA', group: 'world', ter: 0.004 }, noCost);
+  close(igda.low, 0.021);
+  close(igda.base, 0.067);
+  close(igda.high, 0.074);
 });
 
 test('track record, overlap, and rupee prices turned into dollars', () => {
@@ -497,6 +504,8 @@ test('price_moves shows how much bumpier or steadier the change would have been'
   assert.ok(r.pastRisk.after.volatility < r.pastRisk.before.volatility / 3);
   assert.ok(r.pastRisk.after.worstFall > r.pastRisk.before.worstFall);
   assert.equal(r.pastRisk.months, 60);
+  // The London funds are called HIJP, HIEU and HIEM everywhere else.
+  assert.equal((await sl.priceMoves({ buys: [{ symbol: 'hijp', usd: 5000 }], newMoney: 5100 })).trades[0].symbol, 'HIJP.L');
   assert.equal(pastRisk({ X: 1 }, {}), null);
 });
 
