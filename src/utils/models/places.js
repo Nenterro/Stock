@@ -51,6 +51,12 @@ export const FUNDS = [
   { symbol: 'MZNPETF', group: 'pk' }
 ];
 
+/** London funds are saved as HIJP.L but called HIJP; both names find them. */
+export function fundSymbol(s) {
+  const x = String(s || '').trim().toUpperCase();
+  return FUNDS.some((f) => f.symbol === `${x}.L`) ? `${x}.L` : x;
+}
+
 const EUROPE = new Set(['gb', 'de', 'fr', 'nl', 'ch', 'it', 'es', 'se', 'dk', 'no', 'fi', 'be', 'ie', 'at', 'pt']);
 
 /** Fund groups a stock of this region is measured against, its own market first. */

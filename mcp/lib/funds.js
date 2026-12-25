@@ -12,7 +12,7 @@
  *
  * `createShortlist` builds this and shares its record and queue functions.
  */
-import { PLACES, FUNDS, FUND_GROUPS, groupsFor } from '../../src/utils/models/places.js';
+import { PLACES, FUNDS, FUND_GROUPS, groupsFor, fundSymbol } from '../../src/utils/models/places.js';
 import { dividendTaxRate } from '../../src/utils/models/construct.js';
 import { tradeCost } from '../paper/engine.mjs';
 
@@ -116,7 +116,9 @@ export function overlap(a = [], b = []) {
  */
 export function expectedFor({ symbol, group, pe, ter }, model) {
   const own = model?.funds?.find((f) => up(f.symbol) === up(symbol));
-  if (own) return { low: own.expected.low.usd, base: own.expected.base.usd, high: own.expected.high.usd, basis: own.basis || (own.normalisation ? 'its P/E, corrected for unusually high profits' : 'its P/E as it is, not corrected for unusually high profits'), assetClass: own.assetClass || null };
+  // The backend takes the fund's cost off only when its own source gives one.
+  const cost = own && num(own.expenseRatio) == null ? ter || 0 : 0;
+  if (own) return { low: own.expected.low.usd - cost, base: own.expected.base.usd - cost, high: own.expected.high.usd - cost, basis: own.basis || (own.normalisation ? 'its P/E, corrected for unusually high profits' : 'its P/E as it is, not corrected for unusually high profits'), assetClass: own.assetClass || null };
   const infl = model?.assumptions?.inflation?.USD ?? 0.025;
   if (pe > 0) return { low: null, base: (1 + 1 / pe) * (1 + infl) - 1 - (ter || 0), high: null, basis: 'its P/E as it is, not corrected for unusually high profits', assetClass: null };
   const m = model?.markets?.find((x) => x.key === MARKET_KEY[group]);
@@ -209,7 +211,7 @@ export function createFunds({ api, pf, store, today, records, save, editQueue, q
   async function facts(symbols) {
     const all = await entries();
     const groups = Object.fromEntries(all.map((e) => [e.symbol, e.group]));
-    return factsFor(symbols?.length ? symbols : await candidates(), { groups });
+    return factsFor(symbols?.length ? symbols.map(fundSymbol) : await candidates(), { groups });
   }
 
   async function saveReview(a) {
