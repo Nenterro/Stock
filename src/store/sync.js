@@ -1,6 +1,7 @@
 import PocketBase from 'pocketbase';
 import * as db from './db';
 import { encryptPayload, decryptPayload, isUnlocked } from '../utils/crypto';
+import { createSessionKeeper } from './session';
 
 // Cloudflare Tunnel first: it works whichever internet line the home server is
 // on. DuckDNS only answers while the primary line (with port forwarding) is up.
@@ -11,6 +12,16 @@ export const PB_URLS = [
 ];
 
 export const pb = new PocketBase(PB_URLS[0]);
+// By default the SDK aborts a request when a similar one starts, so two parts
+// of the app reading the same collection cancelled each other.
+pb.autoCancellation(false);
+// Syncs wait for one another, so a request that never ends would stop them all.
+pb.beforeSend = (url, options) => ({
+  url,
+  options: options.signal ? options : { ...options, signal: AbortSignal.timeout(60 * 1000) }
+});
+
+export const session = createSessionKeeper(pb);
 
 export async function checkUrl(url) {
   try {
@@ -106,6 +117,7 @@ async function getE2eeState() {
 }
 
 // ─── Sync a single settings record (special handling for ID mismatch) ───
+// Like syncDataStore, returns the error that kept it from finishing, or null.
 async function syncSettingsStore() {
   const store = db.settingsStore;
   // `settings` is the budget app's collection on the same PocketBase. This
@@ -116,7 +128,7 @@ async function syncSettingsStore() {
   const e2eeEnabled = await getE2eeState();
   const usersId = getCurrentUserId();
 
-  if (e2eeEnabled && !isUnlocked()) return;
+  if (e2eeEnabled && !isUnlocked()) return null;
 
   try {
     // ── PHASE 1: Pull remote settings first ──
@@ -125,13 +137,9 @@ async function syncSettingsStore() {
       fetchOptions.filter = `users = "${usersId}"`;
     }
 
-    let remoteSettings;
-    try {
-      remoteSettings = await pb.collection(collectionName).getFullList(fetchOptions);
-    } catch (e) {
-      console.warn('Failed to fetch remote settings:', e);
-      remoteSettings = [];
-    }
+    // A failed read must stop here: "no settings on the server" makes the code
+    // below create a new record there.
+    const remoteSettings = await pb.collection(collectionName).getFullList(fetchOptions);
 
     if (remoteSettings.length > 0) {
       const remote = remoteSettings[0];
@@ -206,14 +214,19 @@ async function syncSettingsStore() {
           const created = await pb.collection(collectionName).create(syncPayload);
           setSettingsPbId(created.id);
         }
-        localSettings.pendingSync = false;
-        await store.setItem('stocksettings123', localSettings);
+        const latest = await store.getItem('stocksettings123');
+        if (latest?.updatedAt === localSettings.updatedAt) {
+          await store.setItem('stocksettings123', { ...latest, pendingSync: false });
+        }
       } catch (err) {
         console.error('PB Settings Push Error:', err);
+        return err;
       }
     }
+    return null;
   } catch (error) {
     console.error('Settings Sync Error:', error);
+    return error;
   }
 }
 
@@ -222,7 +235,7 @@ async function syncDataStore(store, collectionName) {
   const e2eeEnabled = await getE2eeState();
   const usersId = getCurrentUserId();
 
-  if (e2eeEnabled && !isUnlocked()) return;
+  if (e2eeEnabled && !isUnlocked()) return null;
 
   try {
     // ── PHASE 1: Pull remote records first ──
@@ -231,13 +244,11 @@ async function syncDataStore(store, collectionName) {
       fetchOptions.filter = `users = "${usersId}"`;
     }
 
-    let remoteItems;
-    try {
-      remoteItems = await pb.collection(collectionName).getFullList(fetchOptions);
-    } catch (e) {
-      console.warn(`Failed to fetch remote ${collectionName}:`, e);
-      remoteItems = [];
-    }
+    // A failed read must stop here. It used to count as an empty server, and
+    // PHASE 3 then removed every synced record from this device.
+    const remoteItems = await pb.collection(collectionName).getFullList(fetchOptions);
+    const readAt = Date.now();
+    let failure = null;
 
     for (const remote of remoteItems) {
       let finalRemote = null;
@@ -279,6 +290,7 @@ async function syncDataStore(store, collectionName) {
       if (value && value.pendingSync) localItems.push(value);
     });
 
+    const notFound = [];
     for (const item of localItems) {
       if (item.deleted) {
         try {
@@ -286,7 +298,15 @@ async function syncDataStore(store, collectionName) {
             await pb.collection(collectionName).delete(item.id);
           }
         } catch (err) {
-          console.warn(`PB Delete Error [${collectionName}]:`, err);
+          // Still pending. Dropping it here would bring the record back with
+          // the next sync.
+          if (err?.status === 404) {
+            notFound.push(item.id);
+          } else {
+            console.warn(`PB Delete Error [${collectionName}]:`, err);
+            failure = err;
+          }
+          continue;
         }
         await store.removeItem(item.id);
         continue;
@@ -315,6 +335,7 @@ async function syncDataStore(store, collectionName) {
 
       if (usersId) syncPayload.users = usersId;
 
+      const pushedId = item.id;
       try {
         try {
           if (item.id && item.id.length === 15) {
@@ -330,8 +351,6 @@ async function syncDataStore(store, collectionName) {
           const created = await pb.collection(collectionName).create(syncPayload);
 
           if (created.id !== item.id) {
-            const oldId = item.id;
-            await store.removeItem(oldId);
             item.id = created.id;
 
             if (collectionName === 'stock_transactions') {
@@ -341,11 +360,16 @@ async function syncDataStore(store, collectionName) {
             }
           }
         }
-        item.pendingSync = false;
-        await store.setItem(item.id, item);
+        // Edited or deleted here while it was being sent: that newer version is
+        // still pending and goes up with the next sync.
+        const latest = await store.getItem(pushedId);
+        const changed = latest && latest.updatedAt !== item.updatedAt;
+        if (item.id !== pushedId) await store.removeItem(pushedId);
+        await store.setItem(item.id, changed ? { ...latest, id: item.id } : { ...item, pendingSync: false });
         justSynced.add(item.id);
       } catch (err) {
         console.error(`PB Push Error [${collectionName}]:`, err);
+        failure = err;
       }
     }
 
@@ -365,45 +389,86 @@ async function syncDataStore(store, collectionName) {
       if (remoteIds.has(key)) return;
       staleKeys.push(key);
     });
+    // To a device it no longer counts as signed in, the server answers with an
+    // empty list and "not found". Nothing is removed on that evidence alone.
+    if (staleKeys.length > 0 && !(await session.wasSignedInAt(readAt))) {
+      throw new Error('The session could not be confirmed, so nothing was removed from this device.');
+    }
+    if (notFound.length > 0) {
+      if (!(await session.wasSignedInAt(Date.now()))) throw new Error('The session could not be confirmed.');
+      staleKeys.push(...notFound);
+    }
     // Removals are awaited rather than fired off inside iterate, so the store
     // is settled before callers reload from it.
     for (const key of staleKeys) {
       await store.removeItem(key);
     }
+    return failure;
   } catch (error) {
     console.error(`Sync Error [${collectionName}]:`, error);
+    return error;
   }
 }
 
 // ─── Public API ───
 
-// Sync only settings (used during startup before full sync)
-export async function syncSettings() {
-  if (!pb.baseUrl) {
-    const connected = await connectPocketBase();
-    if (!connected) return;
-  }
-  if (!pb.authStore.isValid) return;
+// How long an accepted session is taken as still good before a sync asks again.
+const SESSION_CHECK_MS = 5 * 60 * 1000;
 
-  await syncSettingsStore();
+// Every sync answers { ok, reason, error }. `reason` is 'signed-out', 'offline'
+// or 'error' when it did not finish; whatever was not sent stays pending.
+async function withSession(work) {
+  const state = await session.ensure(SESSION_CHECK_MS);
+  if (state === 'ended') return { ok: false, reason: 'signed-out', error: null };
+  if (state === 'offline') return { ok: false, reason: 'offline', error: null };
+  const error = await work();
+  if (!error) return { ok: true, reason: null, error: null };
+  // The session can also end halfway through.
+  if (!pb.authStore.isValid) return { ok: false, reason: 'signed-out', error };
+  return { ok: false, reason: error.status === 0 ? 'offline' : 'error', error };
 }
 
-// Full sync of all stores
-export async function syncAll() {
-  if (!pb.baseUrl) {
-    const connected = await connectPocketBase();
-    if (!connected) return;
-  }
-  if (!pb.authStore.isValid) return;
-
+async function syncEverything() {
   // Settings first, then data stores in parallel
-  await syncSettingsStore();
-  await Promise.all([
+  const settingsError = await syncSettingsStore();
+  const errors = await Promise.all([
     syncDataStore(db.transactionsStore, 'stock_transactions'),
     syncDataStore(db.portfoliosStore, 'stock_portfolios'),
     syncDataStore(db.insightsStore, 'stock_insights'),
     syncDataStore(db.researchStore, 'stock_research')
   ]);
+  return [settingsError, ...errors].find(Boolean) || null;
+}
+
+// Sync only settings (used during startup before full sync)
+export function syncSettings() {
+  return withSession(syncSettingsStore);
+}
+
+// Two syncs at once would each work from their own copy of the pending list.
+// One runs at a time; callers that arrive meanwhile share a single next run, so
+// what they just saved is included.
+let currentRun = null;
+let nextRun = null;
+
+// Full sync of all stores
+export function syncAll() {
+  if (!currentRun) {
+    currentRun = withSession(syncEverything).finally(() => { currentRun = null; });
+    return currentRun;
+  }
+  if (!nextRun) {
+    nextRun = currentRun.catch(() => {}).then(() => {
+      nextRun = null;
+      return syncAll();
+    });
+  }
+  return nextRun;
+}
+
+/** Drop what ties this browser to the signed-out account's settings record. */
+export function forgetSettingsRecord() {
+  localStorage.removeItem(SETTINGS_PB_ID_KEY);
 }
 
 // Subscribe to real-time events
@@ -458,6 +523,8 @@ export function setupRealtimeSync(onUpdate) {
           await store.setItem(localKey, merged);
         } else {
           const localItem = await store.getItem(e.record.id);
+          // A change made here that has not been sent yet wins, as in PHASE 1.
+          if (localItem?.pendingSync) return;
           const merged = { ...localItem, ...finalRecord, pendingSync: false, updatedAt: e.record.updated };
           await store.setItem(merged.id, merged);
         }
@@ -467,6 +534,6 @@ export function setupRealtimeSync(onUpdate) {
   });
 
   return () => {
-    collections.forEach(coll => pb.collection(coll).unsubscribe('*'));
+    collections.forEach(coll => pb.collection(coll).unsubscribe('*').catch(() => {}));
   };
 }

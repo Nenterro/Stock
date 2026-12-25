@@ -43,15 +43,21 @@ export default function SecuritySettings() {
     setConfirmPin('');
   };
 
+  // null when the PIN could not be checked at all.
   const verifyCurrentPin = async (inputPin) => {
-    return await verifyPinWithData(inputPin);
+    try {
+      return await verifyPinWithData(inputPin);
+    } catch {
+      return null;
+    }
   };
+  const PIN_UNCHECKED = 'Could not reach the server to check your PIN. Try again.';
 
   const handlePinComplete = async (enteredPin) => {
     if (modalMode === 'disable') {
       const isValid = await verifyCurrentPin(enteredPin);
       if (!isValid) {
-        alert("Incorrect current PIN. Access denied.");
+        alert(isValid === null ? PIN_UNCHECKED : "Incorrect current PIN. Access denied.");
         setCurrentPin('');
         return;
       }
@@ -75,7 +81,7 @@ export default function SecuritySettings() {
       if (pinStep === 1) {
         const isValid = await verifyCurrentPin(enteredPin);
         if (!isValid) {
-          alert("Incorrect current PIN. Access denied.");
+          alert(isValid === null ? PIN_UNCHECKED : "Incorrect current PIN. Access denied.");
           setCurrentPin('');
           return;
         }

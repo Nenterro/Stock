@@ -495,3 +495,119 @@
   background-color: #64748b;
   box-shadow: none;
 }
+
+/* The badge is a button: hover text is out of reach on a phone. */
+button.backend-status-badge {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+button.backend-status-badge:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.status-panel {
+  width: 100%;
+  max-width: 380px;
+  padding: 24px;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.status-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.status-panel-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.status-panel-close {
+  display: flex;
+  padding: 6px;
+  margin: -6px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.status-row {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.status-row-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.status-row p {
+  grid-column: 2;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.status-action {
+  min-height: 44px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 12px;
+  background: var(--accent-gradient);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.status-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.status-action.quiet {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.status-action.danger {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+}
+
+.signed-out-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(234, 179, 8, 0.1);
+  border: 1px solid rgba(234, 179, 8, 0.3);
+}
+
+.signed-out-banner p {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.signed-out-banner .status-action {
+  flex-shrink: 0;
+}

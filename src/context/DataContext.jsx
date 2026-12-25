@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Shield, AlertTriangle } from 'lucide-react';
 import * as db from '../store/db';
 import { pb, syncAll, syncSettings, setupRealtimeSync, connectPocketBase } from '../store/sync';
@@ -11,6 +11,12 @@ const DataContext = createContext(null);
 
 const HISTORY_CACHE_KEY = 'stock_tracker_price_history';
 const FX_SERIES_CACHE_KEY = 'stock_tracker_fx_series';
+
+const MINUTE = 60 * 1000;
+// How often an open app syncs without being asked. Each sync renews the
+// sign-in too, which is what keeps it from running out.
+const SYNC_EVERY = 30 * MINUTE;
+const RETRY_AFTER_ERROR = 5 * MINUTE;
 const HISTORY_TTL = 6 * 60 * 60 * 1000; // 6 hours - daily closes only move once a day
 
 export function DataProvider({ children }) {
@@ -26,6 +32,12 @@ export function DataProvider({ children }) {
   const [backendStatus, setBackendStatus] = useState({ connected: false, activeUrl: null });
   const [isLoading, setIsLoading] = useState(true);
 
+  // Changes that only this device has.
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const refreshUnsynced = useCallback(() => {
+    db.countUnsynced().then(setUnsyncedCount).catch(() => {});
+  }, []);
+
   const loadData = useCallback(async () => {
     try {
       const txs = await db.getTransactions();
@@ -37,14 +49,15 @@ export function DataProvider({ children }) {
       const ins = await db.getItems(db.insightsStore);
       setInsights(ins.sort((a, b) => String(b.meta?.savedAt || b.updatedAt || '').localeCompare(String(a.meta?.savedAt || a.updatedAt || ''))));
       setResearch(await db.getItems(db.researchStore));
+      refreshUnsynced();
     } catch (err) {
       console.error("Failed to load local database:", err);
     }
-  }, []);
+  }, [refreshUnsynced]);
 
   const [unlocked, setUnlocked] = useState(false);
   const [needsPin, setNeedsPin] = useState(false);
-  // True until init() has finished working out whether this account already
+  // False until startSync() has finished working out whether this account already
   // has encrypted data. Until then we cannot tell "no PIN set up yet" from
   // "PIN exists, we just have not read the settings yet".
   const [securityResolved, setSecurityResolved] = useState(false);
@@ -54,9 +67,11 @@ export function DataProvider({ children }) {
   // green dot there says nothing about whether transactions reach PocketBase.
   //   synced     - authenticated and pushing/pulling
   //   guest      - local-only session, sync deliberately off
-  //   signed-out - no PocketBase session (a PWA can have its own storage,
-  //                so a browser login does not always carry over)
-  //   offline    - no PocketBase server reachable
+  //   signed-out - no PocketBase session: it ran out, or was never here (a PWA
+  //                can have its own storage, so a browser login does not
+  //                always carry over)
+  //   offline    - no PocketBase server reachable, retried by itself
+  //   error      - reachable, but the last sync did not finish; also retried
   //   locked     - encrypted account waiting on its PIN
   const [syncStatus, setSyncStatus] = useState({ mode: 'pending', lastSyncAt: null, error: null });
   const [pinInput, setPinInput] = useState('');
@@ -67,9 +82,9 @@ export function DataProvider({ children }) {
   const [onboardingConfirmPin, setOnboardingConfirmPin] = useState('');
   const [isProcessingOnboarding, setIsProcessingOnboarding] = useState(false);
 
-  // Offering "set up a PIN" before init() has resolved is what produced the
+  // Offering "set up a PIN" before startSync() has resolved is what produced the
   // new-device double prompt: local settings still held defaults, so this fired
-  // immediately, and moments later init() found remote encrypted data and
+  // immediately, and moments later it found remote encrypted data and
   // raised the unlock prompt on top of it.
   useEffect(() => {
     if (!securityResolved) return;
@@ -131,64 +146,98 @@ export function DataProvider({ children }) {
     }
   };
 
-  useEffect(() => {
-    let unsub = null;
-    let isMounted = true;
+  // `mode` mirrors syncStatus.mode for code that runs outside a render. `run`
+  // numbers each start, so one that was overtaken stops touching anything.
+  const live = useRef({ mode: 'pending', run: 0, starting: false, syncAgain: false, stopRealtime: null, triedAt: 0 });
 
-    // Wrapper so every exit path - including the early return when there is no
-    // server or no session - marks the security state as resolved exactly once.
-    async function init() {
-      try {
-        await initInner();
-      } finally {
-        if (isMounted) setSecurityResolved(true);
+  const showSync = useCallback((mode, error = null) => {
+    live.current.mode = mode;
+    setSyncStatus((s) => ({ mode, lastSyncAt: mode === 'synced' ? Date.now() : s.lastSyncAt, error }));
+  }, []);
+
+  const showResult = useCallback((result) => {
+    showSync(result.ok ? 'synced' : result.reason, result.error?.message || null);
+  }, [showSync]);
+
+  const showSignedOut = useCallback(() => {
+    // Guest sessions are local by design; anything else means data will not
+    // leave the device until the next sign-in.
+    showSync(localStorage.getItem('STOCK_GUEST_SESSION') === '1' ? 'guest' : 'signed-out');
+  }, [showSync]);
+
+  const stopSync = useCallback(() => {
+    live.current.run += 1;
+    live.current.starting = false;
+    live.current.stopRealtime?.();
+    live.current.stopRealtime = null;
+  }, []);
+
+  // The last part of starting up, once the encryption key (if any) is ready.
+  const finishStart = useCallback(async (run) => {
+    const overtaken = () => run !== live.current.run;
+    const result = await syncAll();
+    await reloadSettings();
+    await loadData();
+    if (overtaken()) return;
+    showResult(result);
+    if (!result.ok) return;
+    live.current.stopRealtime = setupRealtimeSync((collection) => {
+      loadData();
+      if (collection === 'stock_settings') reloadSettings();
+    });
+  }, [loadData, reloadSettings, showResult]);
+
+  // Start syncing: on launch, after signing in, and again whenever the last
+  // attempt did not get through.
+  const startSync = useCallback(async () => {
+    stopSync();
+    const run = live.current.run;
+    const overtaken = () => run !== live.current.run;
+    live.current.starting = true;
+    live.current.triedAt = Date.now();
+
+    try {
+      if (!pb.authStore.isValid) {
+        showSignedOut();
+        setSecurityResolved(true);
+        return;
       }
-    }
-
-    async function initInner() {
-      await loadData();
-      setIsLoading(false);
+      if (live.current.mode === 'signed-out' || live.current.mode === 'guest') showSync('pending');
+      setSecurityResolved(false);
 
       const activeUrl = await connectPocketBase();
+      if (overtaken()) return;
       if (!activeUrl) {
-        if (isMounted) setSyncStatus({ mode: 'offline', lastSyncAt: null, error: 'No PocketBase server reachable' });
-        return;
-      }
-      if (!pb.authStore.isValid) {
-        // Guest sessions are local by design; anything else means the session
-        // did not carry into this context and data will not leave the device.
-        if (isMounted) {
-          const guest = localStorage.getItem('STOCK_GUEST_SESSION') === '1';
-          setSyncStatus({ mode: guest ? 'guest' : 'signed-out', lastSyncAt: null, error: null });
-        }
+        showSync('offline', 'No PocketBase server reachable');
         return;
       }
 
-      await syncSettings();
-
-      if (reloadSettings) {
-        await reloadSettings();
+      // Renews the session first, so this is also where one that the server no
+      // longer accepts comes to light.
+      const settingsResult = await syncSettings();
+      if (overtaken()) return;
+      if (!settingsResult.ok) {
+        showResult(settingsResult);
+        return;
       }
+      await reloadSettings();
 
       const settingsRecord = await db.settingsStore.getItem('stocksettings123');
       const e2eeEnabled = settingsRecord?.config?.security?.e2eeEnabled || false;
 
+      // A failure here ends the attempt: carrying on as if the account were not
+      // encrypted would send unsynced records to the server in plain text.
       let remoteHasEncrypted = false;
       if (!e2eeEnabled) {
-        try {
-          const usersId = pb.authStore.model?.id;
-          const collections = ['stock_transactions', 'stock_portfolios'];
-          for (const coll of collections) {
-            const items = await pb.collection(coll).getList(1, 1, {
-              filter: usersId ? `users = "${usersId}" && encrypted_payload != ""` : `encrypted_payload != ""`
-            });
-            if (items.totalItems > 0) {
-              remoteHasEncrypted = true;
-              break;
-            }
+        const usersId = pb.authStore.model?.id;
+        for (const coll of ['stock_transactions', 'stock_portfolios']) {
+          const items = await pb.collection(coll).getList(1, 1, {
+            filter: usersId ? `users = "${usersId}" && encrypted_payload != ""` : `encrypted_payload != ""`
+          });
+          if (items.totalItems > 0) {
+            remoteHasEncrypted = true;
+            break;
           }
-        } catch (e) {
-          // ignore
         }
 
         if (remoteHasEncrypted) {
@@ -201,61 +250,121 @@ export function DataProvider({ children }) {
             pendingSync: true
           };
           await db.settingsStore.setItem('stocksettings123', updatedRecord);
-          if (reloadSettings) await reloadSettings();
+          await reloadSettings();
         }
       }
+      if (overtaken()) return;
 
-      const finalE2ee = e2eeEnabled || remoteHasEncrypted;
-
-      if (finalE2ee) {
+      if (e2eeEnabled || remoteHasEncrypted) {
         const restored = await tryRestoreSession();
-        if (restored && isMounted) {
-          setUnlocked(true);
-          await syncAll();
-          await loadData();
-          if (isMounted) setSyncStatus({ mode: 'synced', lastSyncAt: Date.now(), error: null });
-          unsub = setupRealtimeSync((collection) => {
-            loadData();
-            if (collection === 'stock_settings' && reloadSettings) reloadSettings();
-          });
-        } else if (isMounted) {
+        if (overtaken()) return;
+        if (!restored) {
+          setUnlocked(false);
           setNeedsPin(true);
-          setSyncStatus({ mode: 'locked', lastSyncAt: null, error: null });
+          setSecurityResolved(true);
+          showSync('locked');
+          return;
         }
-      } else {
-        await syncAll();
-        await loadData();
-        if (isMounted) setSyncStatus({ mode: 'synced', lastSyncAt: Date.now(), error: null });
-        unsub = setupRealtimeSync((collection) => {
-          loadData();
-          if (collection === 'stock_settings' && reloadSettings) reloadSettings();
-        });
+        setUnlocked(true);
       }
+      setSecurityResolved(true);
+      await finishStart(run);
+    } catch (err) {
+      console.warn('Sync could not start:', err);
+      if (!overtaken()) showSync(err?.status === 0 ? 'offline' : 'error', err?.message || null);
+    } finally {
+      if (!overtaken()) live.current.starting = false;
     }
-
-    init();
-
-    return () => {
-      isMounted = false;
-      if (unsub) unsub();
-    };
-  }, [loadData, reloadSettings]);
-
+  }, [finishStart, reloadSettings, showResult, showSignedOut, showSync, stopSync]);
 
   // Local writes are already reflected in state optimistically, so a mutation
   // should not block the caller on a network round trip. Sync runs in the
   // background and reloads from the local store when it settles; realtime
   // updates from other devices arrive through setupRealtimeSync regardless.
   const syncInBackground = useCallback(() => {
-    if (!pb.authStore.isValid) return; // guest / signed out: nothing to push
+    refreshUnsynced();
+    const now = live.current;
+    if (!pb.authStore.isValid) {
+      // Nothing to push to. This is also how a session that ran out while the
+      // app was open gets noticed.
+      if (now.mode !== 'guest' && now.mode !== 'signed-out') {
+        stopSync();
+        showSignedOut();
+      }
+      return;
+    }
+    // Not before it is known whether this account is encrypted, and unlocked.
+    if (now.mode === 'locked') return;
+    if (now.starting) {
+      now.syncAgain = true;
+      return;
+    }
+    if (now.mode !== 'synced') {
+      startSync();
+      return;
+    }
+    now.triedAt = Date.now();
+    const run = now.run;
     syncAll()
-      .then(() => loadData())
-      .then(() => setSyncStatus((s) => ({ ...s, mode: 'synced', lastSyncAt: Date.now(), error: null })))
+      .then(async (result) => {
+        await loadData();
+        if (run === live.current.run) showResult(result);
+      })
       .catch((err) => {
         console.warn('Background sync failed:', err);
-        setSyncStatus((s) => ({ ...s, error: err.message }));
+        if (run === live.current.run) showSync('error', err.message);
       });
-  }, [loadData]);
+  }, [loadData, refreshUnsynced, showResult, showSignedOut, showSync, startSync, stopSync]);
+
+  // Something was saved while a start was under way.
+  useEffect(() => {
+    if (syncStatus.mode === 'synced' && live.current.syncAgain) {
+      live.current.syncAgain = false;
+      syncInBackground();
+    }
+  }, [syncStatus, syncInBackground]);
+
+  useEffect(() => {
+    loadData().then(() => setIsLoading(false));
+    startSync();
+
+    // Also fires for every renewal, and for a sign-in or sign-out in another tab.
+    const stopListening = pb.authStore.onChange(() => {
+      if (!pb.authStore.isValid) {
+        stopSync();
+        showSignedOut();
+      } else if (live.current.mode === 'signed-out' || live.current.mode === 'guest') {
+        startSync();
+      }
+    });
+
+    return () => {
+      stopListening();
+      stopSync();
+    };
+  }, [loadData, showSignedOut, startSync, stopSync]);
+
+  // Keep the session and the data fresh for as long as the app is open.
+  useEffect(() => {
+    const keepUp = (minGap) => {
+      const { mode, starting, triedAt } = live.current;
+      if (document.visibilityState === 'hidden' || starting) return;
+      if (mode === 'guest' || mode === 'signed-out' || mode === 'locked') return;
+      if (Date.now() - triedAt >= minGap(mode)) syncInBackground();
+    };
+    const onReturn = () => keepUp(() => MINUTE);
+    const onOnline = () => keepUp(() => 0);
+    const onTick = () => keepUp((mode) => (mode === 'synced' ? SYNC_EVERY : mode === 'error' ? RETRY_AFTER_ERROR : 0));
+
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('online', onOnline);
+    const timer = setInterval(onTick, MINUTE);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('online', onOnline);
+      clearInterval(timer);
+    };
+  }, [syncInBackground]);
 
   const addTransaction = async (tx) => {
     if (Array.isArray(tx)) {
@@ -342,7 +451,14 @@ export function DataProvider({ children }) {
 
   const handlePinSubmit = async (enteredPin) => {
     if (enteredPin.length === 4) {
-      const isValid = await verifyPinWithData(enteredPin);
+      let isValid;
+      try {
+        isValid = await verifyPinWithData(enteredPin);
+      } catch (err) {
+        alert(err.message);
+        setPinInput('');
+        return;
+      }
       if (!isValid) {
         alert("Incorrect PIN. Access Denied.");
         setPinInput('');
@@ -351,14 +467,14 @@ export function DataProvider({ children }) {
 
       setUnlocked(true);
       setNeedsPin(false);
-      
-      await syncAll();
-      if (reloadSettings) await reloadSettings();
-      await loadData();
-      setupRealtimeSync((collection) => {
-        loadData();
-        if (collection === 'stock_settings' && reloadSettings) reloadSettings();
-      });
+      setPinInput('');
+      showSync('pending');
+      live.current.starting = true;
+      try {
+        await finishStart(live.current.run);
+      } finally {
+        live.current.starting = false;
+      }
     }
   };
 
@@ -521,7 +637,7 @@ export function DataProvider({ children }) {
 
   return (
     <DataContext.Provider value={{ 
-      transactions, portfolios, exchangeRates, setExchangeRates, livePrices, historicalPrices, fxSeries, historyLoading, backendStatus, syncStatus, isLoading, loadData,
+      transactions, portfolios, exchangeRates, setExchangeRates, livePrices, historicalPrices, fxSeries, historyLoading, backendStatus, syncStatus, unsyncedCount, retrySync: startSync, isLoading, loadData,
       addTransaction, updateTransaction, deleteTransaction, saveTransactionsBatch,
       insights, research, saveResearch,
       removeResearch: (id) => deleteDataItem(db.researchStore, id, setResearch),

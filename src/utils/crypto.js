@@ -150,6 +150,7 @@ export async function verifyPinWithData(pin) {
   }
 
   // Fallback: try remote PocketBase records
+  let readFailed = false;
   if (pb.baseUrl && pb.authStore.isValid) {
     const collections = ['stock_settings', 'stock_transactions', 'stock_portfolios'];
     const usersId = pb.authStore.model?.id;
@@ -171,9 +172,17 @@ export async function verifyPinWithData(pin) {
           }
         }
       } catch (e) {
-        // Skip network errors
+        readFailed = true;
       }
     }
+  }
+
+  // Nothing to check the PIN against because the server could not be read. It
+  // used to be accepted here, and a mistyped PIN then encrypted new records
+  // with a key nobody has.
+  if (readFailed) {
+    lockSession();
+    throw new Error('Could not reach the server to check the PIN. Try again.');
   }
 
   // No encrypted data found anywhere — PIN is accepted (first-time setup)

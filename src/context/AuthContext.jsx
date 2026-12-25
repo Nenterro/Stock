@@ -1,5 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { pb, connectPocketBase } from '../store/sync';
+import PocketBase, { BaseAuthStore } from 'pocketbase';
+import { pb, connectPocketBase, forgetSettingsRecord } from '../store/sync';
+import { clearAll } from '../store/db';
+import { lockSession } from '../utils/crypto';
 import localforage from 'localforage';
 
 const AuthContext = createContext(null);
@@ -24,10 +27,31 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  // After a session has ended, this device still holds that account's data and
+  // perhaps changes that were never sent. Signing in as someone else would send
+  // them to the wrong account, so the sign-in happens on a separate client and
+  // is only taken over once it is known to be the same account.
+  const signInOn = async (signIn) => {
+    const client = new PocketBase(pb.baseUrl, new BaseAuthStore());
+    // No awaits before this call: Safari only allows the Google popup when it
+    // opens directly from the tap.
+    const authData = await signIn(client.collection('users'));
+    const previous = pb.authStore.model;
+    if (previous && previous.id !== client.authStore.model.id) {
+      const err = new Error(
+        `This device holds the data of ${previous.email || 'another account'}. Sign in with that account, or use Sign Out in Settings first.`
+      );
+      err.code = 'DIFFERENT_ACCOUNT';
+      throw err;
+    }
+    localStorage.removeItem('STOCK_GUEST_SESSION');
+    pb.authStore.save(client.authStore.token, client.authStore.model);
+    return authData;
+  };
+
   const loginWithOAuth = async (providerName) => {
     try {
-      const authData = await pb.collection('users').authWithOAuth2({ provider: providerName });
-      return authData;
+      return await signInOn((users) => users.authWithOAuth2({ provider: providerName }));
     } catch (err) {
       console.error(`OAuth login failed for ${providerName}:`, err);
       throw err;
@@ -36,8 +60,7 @@ export function AuthProvider({ children }) {
 
   const loginWithPassword = async (email, password) => {
     try {
-      const authData = await pb.collection('users').authWithPassword(email, password);
-      return authData;
+      return await signInOn((users) => users.authWithPassword(email, password));
     } catch (err) {
       console.error('Password login failed:', err);
       throw err;
@@ -68,13 +91,20 @@ export function AuthProvider({ children }) {
     setUser({ id: 'guest', email: 'Guest User', isGuest: true });
   };
 
+  // Deletes everything on this device, unsent changes included: callers check
+  // for those first (see Settings).
   const logout = async () => {
     pb.authStore.clear();
     localStorage.removeItem('STOCK_GUEST_SESSION');
     setUser(null);
-    // Wipe local databases to prevent data leakage between users
+    // Wipe local databases to prevent data leakage between users. The records
+    // live in their own localforage instances, which clearing the default one
+    // does not touch.
     try {
+      await clearAll();
       await localforage.clear();
+      forgetSettingsRecord();
+      lockSession();
       // Reload the page to reset all states globally
       window.location.href = '/login';
     } catch (err) {

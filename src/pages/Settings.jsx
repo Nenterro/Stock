@@ -1,10 +1,37 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence } from 'framer-motion';
 import { Shield, Briefcase, ChevronRight, LogOut, LogIn, RefreshCw, Upload, Download, Server, Mail, Wallet, Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useData } from '../context/DataContext';
+import { countUnsynced } from '../store/db';
+import { syncAll } from '../store/sync';
+import ModalWrapper from '../components/ModalWrapper';
 
 export default function Settings() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { syncStatus } = useData();
+  const [signingOut, setSigningOut] = useState(false);
+  // How many changes signing out would delete, while asking about it.
+  const [atRisk, setAtRisk] = useState(0);
+
+  const signedOut = !user || user.isGuest || syncStatus.mode === 'signed-out';
+  const things = atRisk === 1 ? '1 change' : `${atRisk} changes`;
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      // Send what can still be sent before counting what would be lost.
+      if (!signedOut && (await countUnsynced()) > 0) await syncAll();
+      const left = await countUnsynced();
+      if (left > 0) setAtRisk(left);
+      else await logout();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <div className="page-container">
@@ -175,28 +202,51 @@ export default function Settings() {
         {/* Section 4: Session */}
         <div className="settings-section" style={{ marginTop: '32px' }}>
           <div className="settings-list glass-panel" style={{ borderRadius: '16px', overflow: 'hidden' }}>
-            {user ? (
-              <div 
-                className="settings-item" 
-                onClick={async () => { await logout(); navigate('/login'); }} 
-                style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px', cursor: 'pointer', color: '#ef4444' }}
-              >
-                <LogOut size={20} />
-                <span style={{ fontSize: '16px', fontWeight: '500' }}>Sign Out ({user.email || 'Guest'})</span>
-              </div>
-            ) : (
+            {signedOut && (
               <div 
                 className="settings-item" 
                 onClick={() => navigate('/login')} 
-                style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px', cursor: 'pointer', color: 'var(--accent-color)' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px', cursor: 'pointer', color: 'var(--accent-color)', borderBottom: user ? '1px solid rgba(255,255,255,0.05)' : undefined }}
               >
                 <LogIn size={20} />
-                <span style={{ fontSize: '16px', fontWeight: '500' }}>Sign In</span>
+                <span style={{ fontSize: '16px', fontWeight: '500' }}>{user && !user.isGuest ? 'Sign In Again' : 'Sign In'}</span>
+              </div>
+            )}
+            {user && (
+              <div 
+                className="settings-item" 
+                onClick={handleSignOut} 
+                style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px', cursor: 'pointer', color: '#ef4444' }}
+              >
+                <LogOut size={20} />
+                <span style={{ fontSize: '16px', fontWeight: '500' }}>{signingOut ? 'Checking for unsynced changes…' : `Sign Out (${user.email || 'Guest'})`}</span>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      <AnimatePresence>
+        {atRisk > 0 && (
+          <ModalWrapper onClose={() => setAtRisk(0)} zIndex={2000}>
+            <div className="status-panel" role="alertdialog" aria-labelledby="sign-out-title" onClick={(e) => e.stopPropagation()}>
+              <div className="status-panel-header">
+                <h2 id="sign-out-title">{things} not synced</h2>
+              </div>
+              <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                {atRisk === 1 ? 'It exists' : 'They exist'} only on this device. Signing out deletes {atRisk === 1 ? 'it' : 'them'} for good.
+              </p>
+              {signedOut ? (
+                <button type="button" className="status-action" onClick={() => navigate('/login')}>Sign in to save {atRisk === 1 ? 'it' : 'them'}</button>
+              ) : (
+                <button type="button" className="status-action" onClick={() => setAtRisk(0)}>Stay signed in</button>
+              )}
+              <button type="button" className="status-action danger" onClick={logout}>Delete and sign out</button>
+              {signedOut && <button type="button" className="status-action quiet" onClick={() => setAtRisk(0)}>Cancel</button>}
+            </div>
+          </ModalWrapper>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
