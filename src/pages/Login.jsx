@@ -16,12 +16,16 @@ const GoogleIcon = () => (
 );
 
 export default function Login() {
-  const { loginWithOAuth, loginWithPassword, signup, loginAsGuest } = useAuth();
+  const { user, loginWithOAuth, loginWithPassword, signup, loginAsGuest } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [isLogin, setIsLogin] = useState(true);
   
-  const [email, setEmail] = useState('');
+  // The session ran out but the account's data is still here. Only that account
+  // may sign in again: a guest session or a new account would mix with it.
+  const returning = Boolean(user && !user.isGuest);
+
+  const [email, setEmail] = useState(returning ? user.email || '' : '');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [error, setError] = useState('');
@@ -62,7 +66,7 @@ export default function Login() {
       await loginWithOAuth(provider);
       handleAuthResult();
     } catch (err) {
-      setError(`Failed to log in with ${provider}.`);
+      setError(err.code === 'DIFFERENT_ACCOUNT' ? err.message : `Failed to log in with ${provider}.`);
     } finally {
       setIsLoading(false);
     }
@@ -85,8 +89,12 @@ export default function Login() {
           <div className="login-logo-container">
             <LogIn size={32} className="login-logo-icon" />
           </div>
-          <h1>{isLogin ? 'Welcome Back' : 'Create Account'}</h1>
-          <p>Sign in to sync your portfolio seamlessly.</p>
+          <h1>{returning ? 'Sign In Again' : isLogin ? 'Welcome Back' : 'Create Account'}</h1>
+          <p>
+            {returning
+              ? <>Use {user.email ? <strong className="login-account">{user.email}</strong> : 'the same account'} to start syncing again. Everything saved on this device stays.</>
+              : 'Sign in to sync your portfolio seamlessly.'}
+          </p>
         </div>
 
         <AnimatePresence mode="wait">
@@ -165,7 +173,7 @@ export default function Login() {
           <span>Or continue with</span>
         </div>
 
-        <div className="login-oauth-grid">
+        <div className="login-oauth-grid" style={returning ? { gridTemplateColumns: '1fr' } : undefined}>
           <button 
             className="oauth-btn google-btn" 
             onClick={() => handleOAuth('google')}
@@ -176,34 +184,42 @@ export default function Login() {
             <span>Google</span>
           </button>
           
-          <button 
-            className="oauth-btn guest-btn" 
-            onClick={async () => {
-              await loginAsGuest();
-              handleAuthResult();
-            }}
-            disabled={isLoading}
-            type="button"
-          >
-            <UserPlus size={20} />
-            <span>Guest</span>
-          </button>
+          {!returning && (
+            <button 
+              className="oauth-btn guest-btn" 
+              onClick={async () => {
+                await loginAsGuest();
+                handleAuthResult();
+              }}
+              disabled={isLoading}
+              type="button"
+            >
+              <UserPlus size={20} />
+              <span>Guest</span>
+            </button>
+          )}
         </div>
 
         <div className="login-footer">
-          <p>
-            {isLogin ? "Don't have an account?" : "Already have an account?"}
-            <button 
-              type="button" 
-              className="login-toggle-btn"
-              onClick={() => {
-                setIsLogin(!isLogin);
-                setError('');
-              }}
-            >
-              {isLogin ? "Sign up" : "Sign in"}
+          {returning ? (
+            <button type="button" className="login-toggle-btn" onClick={handleAuthResult}>
+              Back to the app
             </button>
-          </p>
+          ) : (
+            <p>
+              {isLogin ? "Don't have an account?" : "Already have an account?"}
+              <button 
+                type="button" 
+                className="login-toggle-btn"
+                onClick={() => {
+                  setIsLogin(!isLogin);
+                  setError('');
+                }}
+              >
+                {isLogin ? "Sign up" : "Sign in"}
+              </button>
+            </p>
+          )}
         </div>
       </motion.div>
     </div>

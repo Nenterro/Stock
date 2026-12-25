@@ -55,6 +55,20 @@ blaming the code for stale prices.
 Gmail credentials for the KTrade importer are in `~/Docker/stock-api/.env`,
 never in source control.
 
+## Signing in and syncing
+
+The account, transactions and settings are in PocketBase, a separate service
+from the price backend. Its token expires (14 days unless changed in its admin
+settings) and nothing extends it but the app: `src/store/session.js` renews it
+on launch, on return to the tab and every 30 minutes while open.
+
+- An expired or refused session keeps the account and all local data. Only
+  Sign Out in Settings deletes local data, and it warns about unsent changes.
+- PocketBase does not refuse a stale token on a list request. It answers as if
+  nobody were signed in: 200 with an empty list. Never treat an empty or failed
+  read as "deleted on the server" without `session.wasSignedInAt()`.
+- `syncAll()` returns `{ ok, reason, error }` and does not throw.
+
 ## Research features and the MCP server
 
 Claude is the analyst here, through Claude Code rather than an API key: the

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { LineChart, BarChart2, Eye, Pin, PinOff, Plus, Home, Menu, Briefcase, MoreHorizontal, Settings, Filter, Sparkles, Target, ListChecks } from 'lucide-react';
 import AddTransactionModal from './AddTransactionModal';
 import MoreMenuModal from './MoreMenuModal';
+import SignedOutBanner from './SignedOutBanner';
 import { useData } from '../context/DataContext';
 import './Layout.css';
 
@@ -144,6 +145,7 @@ export default function Layout() {
       
       <div className="main-wrapper">
         <main className="main-content">
+          <SignedOutBanner />
           <div key={location.pathname} className="page-transition-wrapper">
             <Outlet />
           </div>

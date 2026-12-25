@@ -95,3 +95,25 @@ export async function deleteItem(store, id) {
     await store.setItem(id, item);
   }
 }
+
+// --- What only this device has ---
+
+// Settings are left out: they are view preferences, and nearly every tap on a
+// filter marks them as unsent.
+const DATA_STORES = [transactionsStore, portfoliosStore, insightsStore, researchStore];
+
+export async function countUnsynced() {
+  let count = 0;
+  for (const store of DATA_STORES) {
+    // A callback that returns something stops localforage's iterate early.
+    await store.iterate((value) => {
+      if (value?.pendingSync) count += 1;
+    });
+  }
+  return count;
+}
+
+/** Remove everything the app has stored for this account on this device. */
+export async function clearAll() {
+  for (const store of [...DATA_STORES, settingsStore]) await store.clear();
+}

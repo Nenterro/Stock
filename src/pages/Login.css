@@ -97,6 +97,11 @@
   color: var(--text-secondary);
 }
 
+.login-account {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
 .login-error {
   background-color: rgba(239, 68, 68, 0.1);
   color: #ef4444;
